@@ -25,6 +25,7 @@
 - **data/** — `ru-ipv4-cidr.txt` (RU-подсети ScaniteX) и `extra-cidr.txt` (добавленные исключения).
 - **firmware/** — sysupgrade-образ OpenWrt 25.12.6 + sha256sums.
 - **tools/router_diagnostics.bat** — диагностика с ПК.
+- **tools/amz-fetch.py** + **tools/amz-switch.sh** — переключение серверов Amnezia Premium на роутере: `amz-fetch.py` (ПК, нужен установленный AmneziaVPN) по ключу подписки `vpn://…` получает awg-профили стран через официальный шлюз и кладёт их в `/etc/amz-servers/`; `amz-switch.sh` на роутере переключает профили (`sh /root/scripts/amz-switch.sh de`), без аргументов — список. Каждый профиль занимает один слот устройства в подписке (лимит 7); освободить: `amz-fetch.py --key … --revoke <код>`.
 
 ## Как пользоваться
 
@@ -34,6 +35,22 @@
 4. Сводное состояние одним вызовом: `sh /root/scripts/status.sh`.
 
 Пароли скрипты спрашивают интерактивно; секреты в вывод не печатаются.
+
+## Переключение серверов Amnezia Premium
+
+```powershell
+# с ПК (нужен установленный AmneziaVPN и ключ подписки vpn://...)
+python tools\amz-fetch.py --key "vpn://..." --list          # страны и занятые устройства
+python tools\amz-fetch.py --key "vpn://..." --ip 192.168.0.1 de nl se fr cz
+python tools\amz-fetch.py --key "vpn://..." --revoke se     # освободить слот устройства
+```
+```sh
+# на роутере
+sh /root/scripts/amz-switch.sh        # список профилей и активный
+sh /root/scripts/amz-switch.sh de     # переключиться на Германию (перезаймёт ~25 с)
+sh /root/scripts/amz-switch.sh current
+```
+Профили лежат в `/etc/amz-servers/<код>.conf` (права 600); переключение идёт через `awg-mgr.sh apply-conf`.
 
 ## Изменения набора v5 (инструкция v8.2)
 
