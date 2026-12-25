@@ -1,6 +1,8 @@
 #!/bin/sh
 # ============================================================
 # ntp-direct.sh — NTP напрямую через WAN (Flint 2, OpenWrt 25.12.6)
+# v1.1, 25.12.2026: NTP-серверы заменены на российские ВНИИФТРИ
+#   (ntp1.vniiftri.ru=89.109.251.21, ntp2.vniiftri.ru=89.109.251.22, stratum 1).
 # v1.0, 25.12.2026. Каноническое место: /root/scripts/ntp-direct.sh
 #
 # Зачем: у Flint 2 нет RTC, после перезагрузки часы могут уйти назад.
@@ -13,7 +15,7 @@
 # Запуск: sh ntp-direct.sh [apply|check|remove]
 # ============================================================
 
-NTP_IPS="162.159.200.1 162.159.200.123"
+NTP_IPS="89.109.251.21 89.109.251.22"
 WAN_IF="${WAN_IF:-wan}"
 SYS_NTP_DEFAULT="0.openwrt.pool.ntp.org 1.openwrt.pool.ntp.org 2.openwrt.pool.ntp.org 3.openwrt.pool.ntp.org"
 
