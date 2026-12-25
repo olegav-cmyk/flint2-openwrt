@@ -2,6 +2,10 @@
 # ============================================================
 # fw-update.sh — проверка и скачивание обновления прошивки OpenWrt
 #               и совместимых пакетов AmneziaWG (Flint 2 / GL-MT6000)
+# v1.3, 25.12.2026: проверка совместимости учитывает выбранный VPN-клиент:
+#   --vpn awg|wireguard|openvpn|singbox|xray|openconnect|strongswan|zerotier|none|auto
+#   (или env VPN_CLIENT). AmneziaWG проверяется только когда выбран awg (или auto
+#   нашёл установленный awg); для остальных GitHub-релиз AWG не запрашивается.
 # v1.2, 25.12.2026: кэш /tmp/awg-latest.json при недоступном/лимитированном GitHub API
 #   (анонимный лимит 60 запросов/час, общий IP туннеля), пропуск уже скачанных APK,
 #   откат на прямой URL при ошибке API asset.
@@ -30,6 +34,10 @@
 #   sh fw-update.sh full --force — скачать прошивку даже если AmneziaWG под новый
 #                                  релиз ещё не выпущен (туннель после обновления
 #                                  работать НЕ будет, пока пакеты не появятся).
+#   sh fw-update.sh --vpn wireguard   — выбрать VPN-клиент для проверки совместимости
+#   sh fw-update.sh --vpn none        — без VPN (проверка AWG не выполняется)
+#   VPN_CLIENT=openvpn sh fw-update.sh — то же через переменную окружения;
+#   по умолчанию auto: awg проверяется, только если awg уже установлен/настроен.
 #
 # Отладка/тесты (не нужны в обычной работе):
 #   TEST_OPENWRT_RELEASE=25.12.5  — подменить текущую версию
@@ -44,15 +52,47 @@ die() { echo "ОШИБКА: $*"; exit 1; }
 # --- параметры запуска -------------------------------------------------
 MODE="full"
 FORCE=""
-for a in "$@"; do
-  case "$a" in
+VPN_ARG=""
+while [ $# -gt 0 ]; do
+  case "$1" in
     check)    MODE="check" ;;
     download) MODE="download" ;;
     full)     MODE="full" ;;
     --force)  FORCE="1" ;;
-    *) die "неизвестный аргумент: $a (см. заголовок скрипта)" ;;
+    --vpn)    shift; [ $# -gt 0 ] || die "не указано значение --vpn"; VPN_ARG="$1" ;;
+    --vpn=*)  VPN_ARG="${1#--vpn=}" ;;
+    *) die "неизвестный аргумент: $1 (см. заголовок скрипта)" ;;
   esac
+  shift
 done
+
+VPN_SEL="${VPN_ARG:-${VPN_CLIENT:-auto}}"
+case "$VPN_SEL" in
+  auto|none|awg|wireguard|openvpn|singbox|xray|openconnect|strongswan|zerotier) ;;
+  *) die "неизвестный VPN-клиент: $VPN_SEL (awg|wireguard|openvpn|singbox|xray|openconnect|strongswan|zerotier|none|auto)" ;;
+esac
+if [ "$VPN_SEL" = "auto" ]; then
+  if command -v awg >/dev/null 2>&1 || uci -q get network.awg >/dev/null 2>&1; then
+    VPN_SEL="awg"
+  else
+    VPN_SEL="none"
+  fi
+fi
+
+vpn_label() {
+  case "$1" in
+    awg) echo "AmneziaWG" ;;
+    wireguard) echo "WireGuard" ;;
+    openvpn) echo "OpenVPN" ;;
+    singbox) echo "sing-box" ;;
+    xray) echo "Xray-core" ;;
+    openconnect) echo "OpenConnect" ;;
+    strongswan) echo "StrongSwan (IPsec/IKEv2)" ;;
+    zerotier) echo "ZeroTier" ;;
+    none) echo "без VPN" ;;
+    *) echo "$1" ;;
+  esac
+}
 
 URL_REL="https://downloads.openwrt.org/releases"
 URL_AWG="https://api.github.com/repos/Slava-Shchipunov/awg-openwrt/releases/latest"
@@ -126,6 +166,7 @@ CURN=$(ver_num "$CUR")
 
 echo "Текущая версия OpenWrt: $CUR ($TARGET_FILE, $ARCH, профиль $PROFILE)"
 echo "Последний стабильный релиз: $BEST"
+echo "VPN-клиент: $(vpn_label "$VPN_SEL")"
 echo
 
 if [ "$CURN" -ge "$BESTN" ]; then
@@ -138,7 +179,9 @@ fi
 
 FW_NAME="openwrt-${BEST}-${TARGET_FILE}-${PROFILE}-squashfs-sysupgrade.bin"
 
-# --- совместимость AmneziaWG ---------------------------------------------
+# --- совместимость VPN-клиента с новым релизом ---------------------------
+AWG_OK=0
+if [ "$VPN_SEL" = "awg" ]; then
 echo "Проверка совместимости AmneziaWG с релизом $BEST ..."
 AJ="$DL/awg-latest.json"
 if [ -n "$TEST_AWG_LATEST_JSON" ]; then
@@ -182,6 +225,14 @@ else
     exit 2
   fi
   echo "  --force: скачиваю прошивку по вашему указанию."
+fi
+else
+  echo "Проверка совместимости AmneziaWG не требуется: выбран VPN-клиент «$(vpn_label "$VPN_SEL")»."
+  if [ "$VPN_SEL" = "none" ]; then
+    echo "  VPN не используется — проверка VPN-совместимости пропущена."
+  else
+    echo "  Пакеты выбранного клиента входят в официальный фид OpenWrt и ставятся из него после прошивки (мастер проверит при установке)."
+  fi
 fi
 
 if [ "$MODE" = "check" ]; then
@@ -239,7 +290,7 @@ echo "1) (рекомендуется) sh /etc/backup.sh — свежий бэк�
 echo "2) Прошивка с сохранением настроек:"
 echo "   sysupgrade -k $DL/$FW_NAME"
 echo "   или LuCI → System → Backup/Flash Firmware → галка Keep settings"
-echo "3) После перезагрузки: установите пакеты AWG и нужные наборы (sh /root/scripts/install.sh),"
+echo "3) После перезагрузки: загрузите набор скриптов и установите нужные пакеты (мастер или sh /root/scripts/install.sh),"
 echo "   затем sh /root/scripts/status.sh — сводная проверка."
-[ "$AWG_OK" = "0" ] && echo "ВНИМАНИЕ: пакеты AmneziaWG под $BEST НЕ скачаны (не выпущены) — туннель после прошивки не поднимется."
+[ "$VPN_SEL" = "awg" ] && [ "$AWG_OK" = "0" ] && echo "ВНИМАНИЕ: пакеты AmneziaWG под $BEST НЕ скачаны (не выпущены) — туннель после прошивки не поднимется."
 exit 0
