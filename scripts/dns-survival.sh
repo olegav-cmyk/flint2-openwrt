@@ -2,6 +2,8 @@
 # ============================================================
 # dns-survival.sh — живучий DNS на dnsmasq, вариант без AdGuard Home
 # (шаг 10.5 инструкции; проверено 15.12.2026)
+# v1.1, 25.12.2026: on возвращает dnsmasq порт 53 — после прошивки/удаления
+#   AdGuard Home в конфиге мог остаться port=0, и dnsmasq не слушал DNS.
 # v1.0, 16.12.2026. Каноническое место: /root/scripts/dns-survival.sh
 #
 # on     — dnsmasq сам резольвер: noresolv=1 (апстримы больше не берутся из
@@ -19,6 +21,7 @@
 
 cmd_on() {
     uci set dhcp.@dnsmasq[0].noresolv=1
+    uci set dhcp.@dnsmasq[0].port=53
     uci -q delete dhcp.@dnsmasq[0].server
     uci add_list dhcp.@dnsmasq[0].server=192.168.1.1
     uci commit dhcp
@@ -38,6 +41,7 @@ cmd_off() {
 }
 
 cmd_check() {
+    echo "-- port:     $(uci -q get dhcp.@dnsmasq[0].port || echo 53)"
     echo "-- noresolv: $(uci -q get dhcp.@dnsmasq[0].noresolv || echo 'нет (автодетект)')"
     echo "-- server:   $(uci -q get dhcp.@dnsmasq[0].server || echo 'нет')"
     echo "-- живой nslookup ya.ru:"
