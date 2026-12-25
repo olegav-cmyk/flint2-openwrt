@@ -1,6 +1,8 @@
 #!/bin/sh
 # ============================================================
 # install.sh — установка наборов пакетов OpenWrt (Flint 2, 25.12.6)
+# v1.2, 25.12.2026: набор ntp — прямой NTP через WAN (ntp-direct.sh apply),
+#   чтобы после перезагрузки с отставшими часами туннель не блокировал NTP.
 # v1.1, 25.12.2026: do_set возвращает ошибку apk add (раньше её съедал
 #   последующий echo и мастер считал установку успешной); для AWG выбираются
 #   APK строго под текущий релиз/архитектуру/цель (в /tmp могли лежать два
@@ -12,7 +14,7 @@
 #
 # Запуск: sh install.sh          — меню
 #         sh install.sh <набор>  — без меню:
-#         awg | torrents | dlna | samba | sftp | vnstat | tailscale | adguard | web | all
+#         awg | torrents | dlna | samba | sftp | vnstat | tailscale | adguard | web | ntp | all
 # ============================================================
 
 die() { echo "ОШИБКА: $*"; exit 1; }
@@ -96,9 +98,12 @@ do_set() {
                 mariadb-server mariadb-server-extra mariadb-client || return 1
         echo "Далее: sh /root/scripts/webstack-setup.sh (конфиги nginx/php/mariadb)"
         echo "Если apk отказался (unable to select packages) — проверьте имена: apk search -v <имя>" ;;
+      ntp)
+        [ -f /root/scripts/ntp-direct.sh ] || return 1
+        sh /root/scripts/ntp-direct.sh apply || return 1 ;;
       all)
         RC=0
-        for s in torrents dlna samba sftp vnstat tailscale adguard web; do
+        for s in torrents dlna samba sftp vnstat tailscale adguard web ntp; do
             echo; echo "=== Набор: $s ==="
             do_set "$s" || { echo "(набор $s не установился — смотрите вывод выше)"; RC=1; }
         done
@@ -109,8 +114,8 @@ do_set() {
 
 if [ -n "$1" ]; then
     case "$1" in
-        awg|torrents|dlna|samba|sftp|vnstat|tailscale|adguard|web|all) ;;
-        *) die "неизвестный набор: $1 (доступны: awg torrents dlna samba sftp vnstat tailscale adguard web all)" ;;
+        awg|torrents|dlna|samba|sftp|vnstat|tailscale|adguard|web|ntp|all) ;;
+        *) die "неизвестный набор: $1 (доступны: awg torrents dlna samba sftp vnstat tailscale adguard web ntp all)" ;;
     esac
     do_set "$1" || die "набор $1 установился с ошибками (см. вывод выше)"
     exit 0
@@ -129,7 +134,8 @@ cat <<'MENU'
  7) tailscale  — Tailscale
  8) adguard    — AdGuard Home
  9) web        — nginx + PHP8 + MariaDB (веб-стек)
- a) all        — всё, кроме awg, по одному
+ n) ntp        — прямой NTP через WAN (защита туннеля после ребута)
+ a) all        — всё, кроме awg, по одному (включая ntp)
  q) выход
 MENU
 printf "Выбор: "
@@ -144,6 +150,7 @@ case "$c" in
   7) do_set tailscale ;;
   8) do_set adguard ;;
   9) do_set web ;;
+  n|N) do_set ntp ;;
   a|A) do_set all ;;
   q|Q|"") break ;;
   *) echo "Нет такого пункта: $c" ;;
