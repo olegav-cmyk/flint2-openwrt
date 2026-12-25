@@ -2,6 +2,10 @@
 # ============================================================
 # fw-update.sh — проверка и скачивание обновления прошивки OpenWrt
 #               и совместимых пакетов AmneziaWG (Flint 2 / GL-MT6000)
+# v1.1, 25.12.2026: в sha256sums OpenWrt 25.12.7+ имя файла с ведущей `*`
+#   (формат sha256sum -b: "<hash> *<файл>") — разбираем оба формата;
+#   APK AmneziaWG качаются через GitHub API asset (Accept: application/octet-stream):
+#   прямой github.com/.../releases/download с роутера может не открываться.
 # v1.0, 20.12.2026. Каноническое место: /root/scripts/fw-update.sh
 #
 # Что делает:
@@ -58,6 +62,20 @@ fetch() { # $1 URL, $2 файл
   else
     wget -q -O "$2" "$1"
   fi
+}
+
+fetch_h() { # $1 URL, $2 файл, $3 HTTP-заголовок
+  if command -v curl >/dev/null 2>&1; then
+    curl -fsSL -H "$3" -o "$2" "$1"
+  else
+    wget -q --header="$3" -O "$2" "$1"
+  fi
+}
+
+asset_id() { # $1 имя файла -> id asset в JSON релиза AWG (или пусто)
+  grep -oE '"url":"[^"]+/releases/assets/[0-9]+","id":[0-9]+,"node_id":"[^"]+","name":"[^"]*"' "$AJ" \
+    | grep -F "\"name\":\"$1\"" \
+    | sed -n 's#.*/releases/assets/\([0-9]*\)".*#\1#p' | head -n1
 }
 
 ver_num() { # $1 версия X.Y.Z -> число для сравнения
@@ -167,7 +185,7 @@ fetch "$URL_REL/$BEST/targets/$TARGET_URL/sha256sums" "$DL/openwrt-sha256sums" \
 fetch "$URL_REL/$BEST/targets/$TARGET_URL/$FW_NAME" "$DL/$FW_NAME" \
   || die "не удалось скачать прошивку"
 
-WANT=$(grep "  ${FW_NAME}\$" "$DL/openwrt-sha256sums" | awk '{print $1}')
+WANT=$(awk -v f="$FW_NAME" '{ n=$2; sub(/^\*/,"",n); if (n==f) { print $1; exit } }' "$DL/openwrt-sha256sums")
 [ -n "$WANT" ] || die "имя $FW_NAME не найдено в официальных sha256sums"
 GOT=$(sha256sum "$DL/$FW_NAME" | awk '{print $1}')
 [ "$GOT" = "$WANT" ] || die "SHA-256 прошивки не совпал с официальным! ($GOT vs $WANT) — удалите файл и повторите"
@@ -178,11 +196,19 @@ if [ "$AWG_OK" = "1" ]; then
   echo
   echo "Скачивание пакетов AmneziaWG ($AWG_TAG):"
   for p in $AWG_PKGS; do
-    U=$(echo "$URLS" | grep "${p}_v${BEST}_${ARCH}_${TARGET_AWG}.apk" | head -n1)
+    FN="${p}_v${BEST}_${ARCH}_${TARGET_AWG}.apk"
+    U=$(echo "$URLS" | grep "$FN" | head -n1)
     [ -n "$U" ] || die "не найден URL для $p"
-    fetch "$U" "$DL/${p}_v${BEST}_${ARCH}_${TARGET_AWG}.apk" \
-      && echo "  скачан: ${p}_v${BEST}_${ARCH}_${TARGET_AWG}.apk ($(wc -c < "$DL/${p}_v${BEST}_${ARCH}_${TARGET_AWG}.apk") Б)" \
-      || die "не удалось скачать $p"
+    AID=$(asset_id "$FN")
+    if [ -n "$AID" ]; then
+      fetch_h "https://api.github.com/repos/Slava-Shchipunov/awg-openwrt/releases/assets/$AID" "$DL/$FN" "Accept: application/octet-stream" \
+        && echo "  скачан: $FN ($(wc -c < "$DL/$FN") Б)" \
+        || die "не удалось скачать $p"
+    else
+      fetch "$U" "$DL/$FN" \
+        && echo "  скачан: $FN ($(wc -c < "$DL/$FN") Б)" \
+        || die "не удалось скачать $p"
+    fi
   done
 fi
 
