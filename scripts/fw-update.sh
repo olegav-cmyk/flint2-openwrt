@@ -2,6 +2,10 @@
 # ============================================================
 # fw-update.sh — проверка и скачивание обновления прошивки OpenWrt
 #               и совместимых пакетов AmneziaWG (Flint 2 / GL-MT6000)
+# v1.5, 25.12.2026: кэш индексов не сохраняется при IDXFAIL>0 (раньше
+#   частичный список фидов залипал и навсегда скрывал пакеты после сбоя сети);
+#   таймауты wget/curl; без обновления версии не печатаются AWG-пакеты при
+#   выбранном другом VPN; в подсказке после прошивки — автоустановка мастером.
 # v1.4, 25.12.2026: для не-AWG VPN-клиентов проверяется наличие их пакетов
 #   в официальных индексах целевого релиза (base/luci/packages/routing/telephony/video,
 #   target packages, kmods; разбор через `apk adbdump`, кэш /tmp/fw-index-<версия>).
@@ -117,17 +121,17 @@ AWG_PKGS="kmod-amneziawg amneziawg-tools luci-proto-amneziawg luci-i18n-amneziaw
 
 fetch() { # $1 URL, $2 файл
   if command -v curl >/dev/null 2>&1; then
-    curl -fsSL -o "$2" "$1"
+    curl -fsSL --max-time 300 -o "$2" "$1"
   else
-    wget -q -O "$2" "$1"
+    wget -q -T 300 -O "$2" "$1"
   fi
 }
 
 fetch_h() { # $1 URL, $2 файл, $3 HTTP-заголовок
   if command -v curl >/dev/null 2>&1; then
-    curl -fsSL -H "$3" -o "$2" "$1"
+    curl -fsSL --max-time 300 -H "$3" -o "$2" "$1"
   else
-    wget -q --header="$3" -O "$2" "$1"
+    wget -q -T 300 --header="$3" -O "$2" "$1"
   fi
 }
 
@@ -187,9 +191,11 @@ echo
 
 if [ "$CURN" -ge "$BESTN" ]; then
   echo "Обновление прошивки не требуется — стоит последняя стабильная версия."
-  echo
-  echo "Установленные пакеты AmneziaWG:"
-  apk list -I 2>/dev/null | grep -i amneziawg || echo "  (не найдены)"
+  if [ "$VPN_SEL" = "awg" ]; then
+    echo
+    echo "Установленные пакеты AmneziaWG:"
+    apk list -I 2>/dev/null | grep -i amneziawg || echo "  (не найдены)"
+  fi
   exit 0
 fi
 
@@ -282,8 +288,15 @@ else
     done
     sort -u "$LIST.tmp" > "$LIST.sorted" 2>/dev/null || cp "$LIST.tmp" "$LIST.sorted"
     if [ -s "$LIST.sorted" ]; then
-      mv "$LIST.sorted" "$LIST"
       rm -f "$LIST.tmp"
+      if [ "$IDXFAIL" -eq 0 ]; then
+        mv "$LIST.sorted" "$LIST"
+      else
+        # частичный индекс не кэшируем: иначе один сбой сети навсегда «спрячет» пакеты
+        mv "$LIST.sorted" "$IDXDIR/packages.partial"
+        LIST="$IDXDIR/packages.partial"
+        echo "  ВНИМАНИЕ: не скачано индексов фида: $IDXFAIL — проверка может быть неполной"
+      fi
       echo "$IDXFAIL" > "$IDXDIR/failed"
     else
       rm -f "$LIST.tmp" "$LIST.sorted"
@@ -368,8 +381,8 @@ echo "1) (рекомендуется) sh /etc/backup.sh — свежий бэк�
 echo "2) Прошивка с сохранением настроек:"
 echo "   sysupgrade -k $DL/$FW_NAME"
 echo "   или LuCI → System → Backup/Flash Firmware → галка Keep settings"
-echo "3) После перезагрузки: загрузите набор скриптов и установите нужные пакеты (мастер или sh /root/scripts/install.sh),"
-echo "   затем sh /root/scripts/status.sh — сводная проверка."
+echo "3) После перезагрузки мастер сам переподключится, загрузит набор скриптов и установит выбранный VPN;"
+echo "   вручную: sh /root/scripts/install.sh <набор>, затем sh /root/scripts/status.sh."
 if [ "$VPN_SEL" = "awg" ] && [ "$AWG_OK" = "0" ]; then
   echo "ВНИМАНИЕ: пакеты AmneziaWG под $BEST НЕ скачаны (не выпущены) — туннель после прошивки не поднимется."
 elif [ "$VPN_SEL" != "awg" ] && [ "$VPN_SEL" != "none" ] && [ "$VPN_OK" = "0" ]; then

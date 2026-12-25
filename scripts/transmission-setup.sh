@@ -1,6 +1,9 @@
 #!/bin/sh
 # ============================================================
 # transmission-setup.sh — шаг 7 инструкции: торренты на роутере
+# v1.1, 25.12.2026: проверка монтирования /mnt/sda1 в cmd_config (каталог
+#   /mnt/sda1 существует и без USB — демон стартовал с путями на overlay);
+#   кавычки в mkdir; ненулевой код возврата при неверной команде.
 # v1.0, 16.12.2026. Каноническое место: /root/scripts/transmission-setup.sh
 #
 # mount    — USB-носитель: монтирование + автозагрузка (fstab) + дерево каталогов
@@ -21,8 +24,10 @@ CONF_DIR=/mnt/sda1/torrents/transmission
 DL_DIR=/mnt/sda1/torrents/downloads
 INCOM_DIR=/mnt/sda1/torrents/incomplete
 
+is_mounted() { grep -qs ' /mnt/sda1 ' /proc/mounts; }
+
 cmd_mount() {
-    if mountpoint -q /mnt/sda1 2>/dev/null || grep -qs ' /mnt/sda1 ' /proc/mounts; then
+    if is_mounted; then
         echo "== /mnt/sda1 уже смонтирован: $(df -h /mnt/sda1 | tail -n1)"
     else
         [ -e /dev/sda1 ] || die "/dev/sda1 нет — модули USB не встали (sh install.sh torrents) и вставьте носитель"
@@ -33,7 +38,7 @@ cmd_mount() {
         mkdir -p /mnt/sda1
         mount /dev/sda1 /mnt/sda1 || die "mount не прошёл"
     fi
-    mkdir -p $CONF_DIR/resume $CONF_DIR/torrents $CONF_DIR/blocklists "$DL_DIR" "$INCOM_DIR"
+    mkdir -p "$CONF_DIR/resume" "$CONF_DIR/torrents" "$CONF_DIR/blocklists" "$DL_DIR" "$INCOM_DIR" || die "не удалось создать каталоги на /mnt/sda1"
     echo "== Каталоги созданы (resume/torrents/blocklists обязательны: без них демон"
     echo "   выдаёт 'Unable to save resume file')."
     # автозагрузка через fstab (idempotent)
@@ -50,7 +55,7 @@ cmd_mount() {
 }
 
 cmd_config() {
-    [ -d /mnt/sda1 ] || die "/mnt/sda1 нет — сначала: sh $0 mount"
+    is_mounted || die "/mnt/sda1 не смонтирован — сначала: sh $0 mount"
     uci -q get transmission.@transmission[0] >/dev/null || uci add transmission transmission
     uci set transmission.@transmission[0].enabled=1
     uci set transmission.@transmission[0].config_dir=$CONF_DIR
@@ -71,7 +76,8 @@ cmd_config() {
     /etc/init.d/transmission enable
     /etc/init.d/transmission restart
     sleep 3
-    echo "== Демон запущен. Веб-морда: http://192.168.0.1:9091"
+    LANIP=$(uci -q get network.lan.ipaddr || echo 192.168.0.1)
+    echo "== Демон запущен. Веб-морда: http://${LANIP}:9091"
     echo "   Проверка прямого пути: после apply ru-direct.sh v9 счётчик растёт в"
     echo "   'nft list chain inet torrentdirect out' во время качания."
 }
@@ -100,5 +106,5 @@ case "$1" in
     config)   cmd_config ;;
     firewall) cmd_firewall ;;
     all)      cmd_mount && cmd_config ;;
-    *) echo "Использование: $0 mount | config | firewall | all" ;;
+    *) echo "Использование: $0 mount | config | firewall | all"; exit 1 ;;
 esac

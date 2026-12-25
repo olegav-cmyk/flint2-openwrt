@@ -1,6 +1,8 @@
 #!/bin/sh
 # ============================================================
 # dns-aguard.sh — DNS-шаги AdGuard Home (Flint 2, шаг 10 инструкции)
+# v1.2, 25.12.2026: off отключает и автозапуск adguardhome (иначе после
+#   перезагрузки AGH снова занимает 53 и конфликтует с dnsmasq).
 # v1.1, 20.12.2026: on заодно ставит DHCP-опцию 6 (как и обещает инструкция,
 #   шаг 10.2) — клиенты не остаются без DNS, пока поднимается AdGuard Home.
 # v1.0, 16.12.2026. Каноническое место: /root/scripts/dns-aguard.sh
@@ -77,7 +79,10 @@ cmd_direct_route() {
 cmd_off() {
     uci set dhcp.@dnsmasq[0].port=53
     uci commit dhcp
-    [ -f /etc/init.d/adguardhome ] && /etc/init.d/adguardhome stop
+    if [ -x /etc/init.d/adguardhome ]; then
+        /etc/init.d/adguardhome stop 2>/dev/null
+        /etc/init.d/adguardhome disable 2>/dev/null
+    fi
     /etc/init.d/dnsmasq restart
     echo "== DNS вернулся к dnsmasq (порт 53), adguardhome остановлен."
     echo "   На клиентах уже выданные аренды остаются без DNS — обновите: ipconfig /renew."

@@ -1,6 +1,8 @@
 #!/bin/sh
 # ============================================================
 # samba-setup.sh — шаг 11 инструкции: сетевая папка с USB
+# v1.1, 25.12.2026: проверка монтирования /mnt/sda1 (без USB каталог
+#   существует на overlay — chmod 777 менял права внутреннего каталога).
 # v1.0, 16.12.2026. Каноническое место: /root/scripts/samba-setup.sh
 #
 # Использование: sh samba-setup.sh [имя-шары]  (по умолчанию storage)
@@ -16,7 +18,7 @@ die() { echo "ОШИБКА: $*"; exit 1; }
 
 SHARE="${1:-storage}"
 
-[ -d /mnt/sda1 ] || die "USB не смонтирован — сначала: transmission-setup.sh mount"
+grep -qs " /mnt/sda1 " /proc/mounts || die "USB /mnt/sda1 не смонтирован — сначала: transmission-setup.sh mount"
 [ -f /etc/init.d/samba4 ] || die "пакет не установлен: sh install.sh samba"
 
 chmod 777 /mnt/sda1

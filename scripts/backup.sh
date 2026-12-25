@@ -1,6 +1,8 @@
 #!/bin/sh
 # ============================================================
 # backup.sh — шаг 9.2 инструкции: бэкап конфига на USB
+# v1.1, 25.12.2026: проверка, что /mnt/sda1 действительно смонтирован —
+#   иначе mkdir -p создавал каталог на внутреннем overlay и бэкап писался в флеш.
 # v1.0, 16.12.2026. Каноническое место: /etc/backup.sh (вызывается по cron)
 #
 # В архив попадает /etc (настройки и список пакетов) — свежий архив на USB
@@ -8,7 +10,8 @@
 # Расписание ставит: cron-setup.sh (воскресенье 03:00).
 # ============================================================
 
-mkdir -p /mnt/sda1/backup || { echo "$(date) — ОШИБКА: /mnt/sda1 недоступен"; exit 1; }
+grep -qs " /mnt/sda1 " /proc/mounts || { echo "$(date) — ОШИБКА: /mnt/sda1 не смонтирован (USB?)"; exit 1; }
+mkdir -p /mnt/sda1/backup || { echo "$(date) — ОШИБКА: не создать /mnt/sda1/backup"; exit 1; }
 if sysupgrade -b /mnt/sda1/backup/flint2-$(date +%F).tar.gz; then
     cd /mnt/sda1/backup && ls -t flint2-*.tar.gz 2>/dev/null | tail -n +5 | xargs -r rm -f
     echo "$(date) — бэкап готов"

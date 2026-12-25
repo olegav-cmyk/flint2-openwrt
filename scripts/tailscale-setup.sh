@@ -1,6 +1,9 @@
 #!/bin/sh
 # ============================================================
 # tailscale-setup.sh — шаг 14 инструкции: домашняя сеть в кармане
+# v1.1, 25.12.2026: исправлена логическая ошибка — NET брался из $1,
+#   а $1 это режим (up/firewall/check), поэтому tailscale up получал
+#   --advertise-routes="up". Теперь режим в $1, подсеть — во втором аргументе.
 # v1.0, 16.12.2026. Каноническое место: /root/scripts/tailscale-setup.sh
 #
 # firewall — зоны и forwarding для tailscale (идемпотентно)
@@ -12,7 +15,10 @@
 # без него Tailscale перехватит DNS роутера и конфликтует с AdGuard Home.
 # ============================================================
 
-NET="${1:-192.168.0.0/24}"
+MODE="$1"
+NET="${2:-192.168.0.0/24}"
+die() { echo "ОШИБКА: $*"; exit 1; }
+echo "$NET" | grep -qE '^([0-9]{1,3}\.){3}[0-9]{1,3}/[0-9]{1,2}$' || die "некорректная подсеть: $NET"
 
 cmd_firewall() {
     if uci -q show firewall | grep -q "name='tailscale'"; then
@@ -50,14 +56,18 @@ cmd_up() {
 }
 
 cmd_check() {
-    tailscale status 2>/dev/null | head -n 5 || echo "tailscale не запущен"
+    if command -v tailscale >/dev/null 2>&1; then
+        tailscale status 2>/dev/null | head -n 5
+    else
+        echo "tailscale не установлен (sh install.sh tailscale)"
+    fi
     echo "-- ошибка про отсутствие TUN лечится: apk add kmod-tun и перезагрузка роутера."
     echo "-- проверка с телефона (после одобрения маршрута): откройте http://192.168.0.1:9091"
 }
 
-case "$1" in
+case "$MODE" in
     firewall) cmd_firewall ;;
     up)       cmd_up ;;
     check)    cmd_check ;;
-    *) echo "Использование: $0 up | firewall | check" ;;
+    *) echo "Использование: $0 up [подсеть] | firewall | check"; exit 1 ;;
 esac

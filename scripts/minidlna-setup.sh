@@ -1,6 +1,8 @@
 #!/bin/sh
 # ============================================================
 # minidlna-setup.sh — шаг 8 инструкции: DLNA-сервер (ReadyMedia)
+# v1.1, 25.12.2026: проверка монтирования /mnt/sda1 (а не только каталога —
+#   без USB каталог есть на overlay, и media_dir/db_dir создавались в флеше).
 # v1.0, 16.12.2026. Каноническое место: /root/scripts/minidlna-setup.sh
 #
 # Использование: sh minidlna-setup.sh [путь-к-видео]
@@ -20,11 +22,10 @@ die() { echo "ОШИБКА: $*"; exit 1; }
 
 MEDIA2="${1:-/mnt/sda1/media}"
 
-[ -d /mnt/sda1 ] || die "USB не смонтирован — сначала: transmission-setup.sh mount"
+grep -qs " /mnt/sda1 " /proc/mounts || die "USB /mnt/sda1 не смонтирован — сначала: transmission-setup.sh mount"
 [ -f /etc/init.d/minidlna ] || die "пакет не установлен: sh install.sh dlna"
-
-mkdir -p "$MEDIA2"
 uci -q get minidlna.config >/dev/null || die "секция minidlna.config не найдена — переустановите пакет (sh install.sh dlna)"
+mkdir -p "$MEDIA2" || die "не удалось создать $MEDIA2"
 uci set minidlna.config.enabled=1
 uci set minidlna.config.friendly_name='Flint2 DLNA'
 uci set minidlna.config.db_dir=/mnt/sda1/minidlna

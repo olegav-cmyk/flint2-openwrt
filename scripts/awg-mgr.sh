@@ -1,6 +1,10 @@
 #!/bin/sh
 # ============================================================
 # awg-mgr.sh — управление туннелем AmneziaWG (Flint 2, OpenWrt 25.12.6)
+# v1.2, 25.12.2026: apply-conf сам создаёт network.awg и секцию пира,
+#   если интерфейса ещё нет (раньше требовался предварительный импорт в LuCI —
+#   «замена импорта» на чистом роутере падала); IPv6-проверка смотрит реальные
+#   адреса на awg, а не пустой массив ifstatus.
 # v1.1, 20.12.2026: single оставляет ЖИВОЙ пир (по хендшейку в awg show),
 #   а не первый попавшийся (при двух импортах рабочих конфигов живым может
 #   быть второй); apply-conf пишет опции обфускации с фактическим префиксом
@@ -116,7 +120,14 @@ cmd_apply_conf() {
     local f="$1"
     [ -n "$f" ] || die "укажите файл: awg-mgr.sh apply-conf /tmp/awg-client.conf"
     [ -f "$f" ] || die "файл не найден: $f (с ПК: scp -O awg-client.conf root@192.168.0.1:/tmp/)"
-    [ "$(uci -q get network.awg.proto)" = "amneziawg" ] || die "интерфейс awg не настроен (шаги 4–5 инструкции)"
+    if uci -q get network.awg >/dev/null && [ "$(uci -q get network.awg.proto)" != "amneziawg" ]; then
+        die "секция network.awg уже занята другим протоколом — освободите её вручную"
+    fi
+    if [ "$(uci -q get network.awg.proto)" != "amneziawg" ]; then
+        uci set network.awg=interface
+        uci set network.awg.proto=amneziawg
+        echo "== Создан интерфейс network.awg (proto amneziawg)"
+    fi
 
     local PT PK ADDR EP PUB PSK KEEP ALLOWED=""
     local JC JMIN JMAX S1 S2 S3 S4 H1 H2 H3 H4
@@ -177,6 +188,10 @@ cmd_apply_conf() {
     echo "== Конфиг распознан: endpoint $EP, AllowedIPs:$ALLOWED"
     echo "   (строка DNS проигнорирована — на шлюзе DNS решает dnsmasq/AdGuard)"
 
+    if [ "$(peer_count)" -eq 0 ]; then
+        uci add network "$(peer_type)" >/dev/null
+        echo "== Создана секция пира $(peer_type)"
+    fi
     cleanup_peers
     local P="network.@$(peer_type)[0]"
 
@@ -237,6 +252,7 @@ cmd_apply_conf() {
     uci set "$P.persistent_keepalive=${KEEP:-25}"
     uci set "$P.route_allowed_ips=1"
     uci set network.awg.auto=1
+    uci -q delete network.awg.disabled
     uci commit network
 
     echo "== ifup awg..."
@@ -245,7 +261,7 @@ cmd_apply_conf() {
 
     # если сервер не раздаёт IPv6 — убрать ::/0, иначе v6-клиенты уйдут в мёртвый туннель
     if echo "$ALLOWED" | grep -q '::/0'; then
-        if ! ifstatus awg 2>/dev/null | grep -q '"ipv6-address"'; then
+        if ! ip -6 addr show dev awg 2>/dev/null | grep -q 'inet6 .*scope global'; then
             uci del_list "$P.allowed_ips=::/0"
             uci commit network
             ifdown awg; sleep 5; ifup awg
@@ -291,7 +307,12 @@ cmd_fail_open() {
 # --- check ---------------------------------------------------------------------
 cmd_check() {
     echo "=== awg show awg (хендшейк должен быть свежим, RX > 0) ==="
-    awg show awg 2>/dev/null | tail -n 10 || echo "интерфейс awg не поднят"
+    if command -v awg >/dev/null 2>&1; then
+        awg show awg 2>/dev/null | tail -n 10
+        [ -n "$(awg show awg 2>/dev/null)" ] || echo "интерфейс awg не поднят"
+    else
+        echo "AmneziaWG не установлен"
+    fi
     echo "=== ip route get 8.8.8.8 (ожидание: dev awg) ==="
     ip route get 8.8.8.8 2>&1 | head -n1
     echo "=== ip route get 77.88.8.8 mark 65536 (ожидание: via ... dev eth1, RU напрямую) ==="

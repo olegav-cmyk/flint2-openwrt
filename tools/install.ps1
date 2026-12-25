@@ -1,5 +1,8 @@
 ﻿# ============================================================
 # install.ps1 — загрузка репозитория на роутер одним действием (Windows)
+# v1.2, 25.12.2026: amz-switch.sh, копии apk в /root/scripts/awg-apk,
+#   запись путей в /etc/sysupgrade.conf (скрипты и профили переживают
+#   прошивку с сохранением настроек).
 # v1.1, 20.12.2026: создаётся /root/scripts (scp в несуществующий каталог
 #   падал), исправлен запуск команд по ssh (было «ssh -O» — неверный ключ,
 #   ssh такого флага не принимает), проверка кода возврата scp/ssh.
@@ -30,6 +33,7 @@ $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent $PSScriptRoot
 if (-not (Test-Path "$repo\scripts")) { throw "Не найден каталог scripts — запускайте из корня репозитория" }
 $dest = "${User}@${Ip}"
+$Persist = @("/root/scripts", "/etc/ru-direct.sh", "/etc/ru-update.sh", "/etc/backup.sh", "/etc/extra-cidr.txt", "/etc/ru-ipv4-cidr.txt", "/etc/amz-servers", "/etc/sysupgrade.conf")
 
 function Invoke-Checked {
     param([string]$Exe, [string[]]$Arguments)
@@ -42,7 +46,7 @@ Write-Host "== Проверка связи по SSH (при первом под�
 Invoke-Checked ssh @("-o", "ConnectTimeout=8", $dest, "true")
 
 Write-Host "== Подготовка каталогов (/root/scripts, /etc, /tmp)"
-Invoke-Checked ssh @($dest, "mkdir -p /root/scripts /etc /tmp")
+Invoke-Checked ssh @($dest, "mkdir -p /root/scripts /etc /tmp /etc/amz-servers /root/scripts/awg-apk")
 
 if (Test-Path "$repo\data") {
     Write-Host "== data/ -> /etc/"
@@ -61,14 +65,20 @@ foreach ($f in Get-ChildItem "$repo\scripts" -File -Filter *.sh) {
 }
 
 if (Test-Path "$repo\packages") {
-    Write-Host "== Пакеты apk -> /tmp/"
+    Write-Host "== Пакеты apk -> /tmp/ и /root/scripts/awg-apk/"
     foreach ($f in Get-ChildItem "$repo\packages" -File -Filter *.apk) {
         Invoke-Checked scp @("-O", "$($f.FullName)", "${dest}:/tmp/$($f.Name)")
+        Invoke-Checked scp @("-O", "$($f.FullName)", "${dest}:/root/scripts/awg-apk/$($f.Name)")
     }
 }
+if (Test-Path "$repo\tools\amz-switch.sh") {
+    Write-Host "== tools/amz-switch.sh -> /root/scripts/"
+    Invoke-Checked scp @("-O", "$repo\tools\amz-switch.sh", "${dest}:/root/scripts/amz-switch.sh")
+}
 
-Write-Host "== Права на исполнение"
-Invoke-Checked ssh @($dest, "chmod 755 /etc/ru-direct.sh /etc/ru-update.sh /etc/backup.sh /root/scripts/*.sh 2>/dev/null; ls /root/scripts/")
+Write-Host "== Права на исполнение и сохранение при прошивке (sysupgrade.conf)"
+$persistCmd = "touch /etc/sysupgrade.conf; for p in " + ($Persist -join " ") + "; do grep -qxF `"`$p`" /etc/sysupgrade.conf || echo `"`$p`" >> /etc/sysupgrade.conf; done; chmod 755 /etc/ru-direct.sh /etc/ru-update.sh /etc/backup.sh /root/scripts/*.sh 2>/dev/null; cat /etc/sysupgrade.conf"
+Invoke-Checked ssh @($dest, $persistCmd)
 
 if ($Run -ne "") {
     Write-Host "== Запуск: sh /root/scripts/$Run.sh"

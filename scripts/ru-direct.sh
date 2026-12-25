@@ -1,6 +1,10 @@
 #!/bin/sh
 # ============================================================
-# RU-direct v9 для OpenWrt 24.10+/25.x (Flint 2)
+# RU-direct v10 для OpenWrt 24.10+/25.x (Flint 2)
+# v10, 25.12.2026: remove чистит таблицы маршрутов (flush, а не del без
+#   аргументов), таблица 260 получает default и без шлюза (dev WAN), список
+#   элементов дедуплицируется и валидируется перед nft (дубли/мусор в
+#   extra-cidr ломали загрузку всего набора).
 #
 # v9: торренты-мимо-VPN встроены в скрипт. Отдельная nft-таблица
 #     torrentdirect помечает ВЕСЬ трафик демона Transmission (по uid) меткой
@@ -58,7 +62,8 @@ get_wan() {
 
 do_nft() {
     [ -f "$LIST" ] || { echo "ОШИБКА: нет файла $LIST"; return 1; }
-    ELEMS=$(awk 'NR>1{printf ", "} {printf "%s", $0}' "$LIST")
+    EL_TMP="/tmp/ru-direct-elems.$$"
+    grep -E '^([0-9]{1,3}\.){3}[0-9]{1,3}/[0-9]{1,2}$' "$LIST" > "$EL_TMP"
     # исключения: зарубежные подсети с прямым путём (например, Беларусь)
     if [ -s "$EXTRA" ]; then
         EXT_TMP=$(grep -E '^([0-9]{1,3}\.){3}[0-9]{1,3}/[0-9]{1,2}$' "$EXTRA")
@@ -66,9 +71,17 @@ do_nft() {
             echo "ВНИМАНИЕ: в $EXTRA нет корректных CIDR — исключения НЕ применены"
         else
             echo "Исключения: $(echo "$EXT_TMP" | wc -l) префиксов из $EXTRA"
-            ELEMS="$ELEMS, $(echo "$EXT_TMP" | awk 'NR>1{printf ", "}{printf "%s", $0}')"
+            echo "$EXT_TMP" >> "$EL_TMP"
         fi
     fi
+    sort -u "$EL_TMP" > "$EL_TMP.sorted" 2>/dev/null || cp "$EL_TMP" "$EL_TMP.sorted"
+    if [ ! -s "$EL_TMP.sorted" ]; then
+        rm -f "$EL_TMP" "$EL_TMP.sorted"
+        echo "ОШИБКА: список $LIST пуст или содержит только некорректные строки"
+        return 1
+    fi
+    ELEMS=$(awk 'NR>1{printf ", "} {printf "%s", $0}' "$EL_TMP.sorted")
+    rm -f "$EL_TMP" "$EL_TMP.sorted"
     cat > "$NFTFILE" <<EOF
 # RU-direct v9: трафик к российским IPv4 помечается меткой $MARK
 table inet rudirect {
@@ -146,7 +159,11 @@ do_rules() {
     if [ -n "$TUID" ]; then
         ip rule del fwmark $TMARK table $TTBL 2>/dev/null
         ip rule add fwmark $TMARK table $TTBL priority $TPRIO
-        ip route replace default via "$GW" dev "$DEV" table $TTBL 2>/dev/null
+        if [ -n "$GW" ]; then
+            ip route replace default via "$GW" dev "$DEV" table $TTBL 2>/dev/null
+        else
+            ip route replace default dev "$DEV" table $TTBL 2>/dev/null
+        fi
         add_ttbl_local
         echo "Торренты напрямую: uid $TUID -> fwmark 0x2000 -> таблица $TTBL (prio $TPRIO) -> WAN"
     fi
@@ -188,7 +205,11 @@ case "$1" in
         if [ -n "$TUID" ]; then
             ip rule del fwmark $TMARK table $TTBL 2>/dev/null
             ip rule add fwmark $TMARK table $TTBL priority $TPRIO
-            ip route replace default via "$GW" dev "$DEV" table $TTBL 2>/dev/null
+            if [ -n "$GW" ]; then
+                ip route replace default via "$GW" dev "$DEV" table $TTBL 2>/dev/null
+            else
+                ip route replace default dev "$DEV" table $TTBL 2>/dev/null
+            fi
             add_ttbl_local
         fi
     }
@@ -222,8 +243,8 @@ case "$1" in
     nft delete table inet torrentdirect 2>/dev/null
     ip rule del fwmark $MARK table $TBL 2>/dev/null
     ip rule del fwmark $TMARK table $TTBL 2>/dev/null
-    ip route del table $TBL 2>/dev/null
-    ip route del table $TTBL 2>/dev/null
+    ip route flush table $TBL 2>/dev/null
+    ip route flush table $TTBL 2>/dev/null
     rm -f "$NFTFILE" /etc/hotplug.d/iface/99-ru-direct
     [ -f /etc/init.d/ru-direct ] && { /etc/init.d/ru-direct disable; rm -f /etc/init.d/ru-direct; }
     echo "Правила RU-direct и торрентов-мимо-VPN удалены."

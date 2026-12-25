@@ -1,6 +1,7 @@
 #!/bin/sh
 # ============================================================
 # status.sh — полная проверка здоровья роутера (Flint 2 / OpenWrt 25.12.6)
+# v1.1, 25.12.2026: корректный вывод при отсутствии awg/nginx и т.п.
 # v1.0, 16.12.2026. Каноническое место: /root/scripts/status.sh
 # Запуск: sh status.sh   (аргументов нет)
 #
@@ -38,7 +39,12 @@ echo "-- таблица 260 (торренты: default через WAN + лока
 ip route show table 260 2>/dev/null || echo "пусто"
 
 line "Туннель AmneziaWG"
-awg show awg 2>/dev/null | tail -n 8 || echo "интерфейс не поднят — awg-mgr.sh on (или check)"
+if command -v awg >/dev/null 2>&1; then
+    awg show awg 2>/dev/null | tail -n 8
+    [ -n "$(awg show awg 2>/dev/null)" ] || echo "интерфейс awg не поднят — awg-mgr.sh on (или check)"
+else
+    echo "AmneziaWG не установлен"
+fi
 echo "-- счётчики nft (растут = маркировка работает):"
 nft list chain inet rudirect prerouting 2>/dev/null | grep counter | head -n 2
 nft list chain inet torrentdirect out 2>/dev/null | grep counter | head -n 2

@@ -1,6 +1,10 @@
 #!/bin/sh
 # ============================================================
 # webstack-setup.sh — шаг 15 инструкции: nginx + PHP-FPM + MariaDB
+# v1.1, 25.12.2026: проверка монтирования /mnt/sda1 (без USB данные MariaDB
+#   и www создавались на внутреннем overlay); проверка допустимых символов
+#   пароля БД (кавычка/доллар ломали SQL и PHP-файл); проверка наличия
+#   конфига MariaDB перед sed.
 # v1.0, 16.12.2026. Каноническое место: /root/scripts/webstack-setup.sh
 #
 # all    — конфиги и старт всех трёх (после sh install.sh web)
@@ -14,8 +18,10 @@
 # ============================================================
 
 die() { echo "ОШИБКА: $*"; exit 1; }
+is_mounted() { grep -qs " /mnt/sda1 " /proc/mounts; }
 
 cmd_all() {
+    is_mounted || die "USB /mnt/sda1 не смонтирован — сначала: transmission-setup.sh mount"
     # ---------- PHP-FPM ----------
     WCONF=$(find /etc -name "www.conf" 2>/dev/null | head -n1)
     [ -n "$WCONF" ] || die "не найден www.conf — установите набор: sh install.sh web"
@@ -102,6 +108,7 @@ EOF
     # ---------- MariaDB ----------
     mkdir -p /mnt/sda1/mariadb
     chown -R mariadb:mariadb /mnt/sda1/mariadb
+    [ -f /etc/mysql/conf.d/50-server.cnf ] || die "нет /etc/mysql/conf.d/50-server.cnf — установите набор: sh install.sh web"
     sed -i 's|^# datadir.*|datadir               = /mnt/sda1/mariadb|' /etc/mysql/conf.d/50-server.cnf
     grep -n datadir /etc/mysql/conf.d/50-server.cnf
     uci set mysqld.general.enabled=1
@@ -138,11 +145,13 @@ EOF
 }
 
 cmd_db() {
+    is_mounted || die "USB /mnt/sda1 не смонтирован — сначала: transmission-setup.sh mount"
     [ -d /mnt/sda1/www ] || die "/mnt/sda1/www нет — сначала: sh $0 all"
     printf "Пароль пользователя web: "; read PW1
     printf "Ещё раз: "; read PW2
     [ -n "$PW1" ] || die "пустой пароль"
     [ "$PW1" = "$PW2" ] || die "пароли не совпали"
+    printf %s "$PW1" | grep -qE '^[A-Za-z0-9._@-]+$' || die "пароль: только буквы, цифры и . _ - @ (без кавычек, пробелов и \$)"
 
     mysql -u root <<EOF
 CREATE DATABASE IF NOT EXISTS web CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
