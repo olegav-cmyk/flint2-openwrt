@@ -2,6 +2,9 @@
 # ============================================================
 # fw-update.sh — проверка и скачивание обновления прошивки OpenWrt
 #               и совместимых пакетов AmneziaWG (Flint 2 / GL-MT6000)
+# v1.2, 25.12.2026: кэш /tmp/awg-latest.json при недоступном/лимитированном GitHub API
+#   (анонимный лимит 60 запросов/час, общий IP туннеля), пропуск уже скачанных APK,
+#   откат на прямой URL при ошибке API asset.
 # v1.1, 25.12.2026: в sha256sums OpenWrt 25.12.7+ имя файла с ведущей `*`
 #   (формат sha256sum -b: "<hash> *<файл>") — разбираем оба формата;
 #   APK AmneziaWG качаются через GitHub API asset (Accept: application/octet-stream):
@@ -142,7 +145,17 @@ if [ -n "$TEST_AWG_LATEST_JSON" ]; then
   [ -r "$TEST_AWG_LATEST_JSON" ] || die "не найден тестовый JSON: $TEST_AWG_LATEST_JSON"
   AJ="$TEST_AWG_LATEST_JSON"
 else
-  fetch "$URL_AWG" "$AJ" || die "не удалось получить список релизов AmneziaWG (GitHub API)"
+  AJ_TMP="$AJ.tmp"
+  if fetch "$URL_AWG" "$AJ_TMP"; then
+    mv "$AJ_TMP" "$AJ"
+  else
+    rm -f "$AJ_TMP"
+    if [ -s "$AJ" ]; then
+      echo "  ВНИМАНИЕ: GitHub API не отдал список релизов (лимит 60/час или сеть) — использую сохранённый $AJ"
+    else
+      die "не удалось получить список релизов AmneziaWG (GitHub API: лимит 60/час или сеть). Попробуйте позже или скачайте APK вручную с https://github.com/Slava-Shchipunov/awg-openwrt/releases"
+    fi
+  fi
 fi
 
 AWG_TAG=$(sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' "$AJ" | head -n1)
@@ -197,17 +210,25 @@ if [ "$AWG_OK" = "1" ]; then
   echo "Скачивание пакетов AmneziaWG ($AWG_TAG):"
   for p in $AWG_PKGS; do
     FN="${p}_v${BEST}_${ARCH}_${TARGET_AWG}.apk"
+    if [ -s "$DL/$FN" ]; then
+      echo "  уже есть: $FN ($(wc -c < "$DL/$FN") Б)"
+      continue
+    fi
     U=$(echo "$URLS" | grep "$FN" | head -n1)
     [ -n "$U" ] || die "не найден URL для $p"
     AID=$(asset_id "$FN")
+    OKDL=0
     if [ -n "$AID" ]; then
-      fetch_h "https://api.github.com/repos/Slava-Shchipunov/awg-openwrt/releases/assets/$AID" "$DL/$FN" "Accept: application/octet-stream" \
-        && echo "  скачан: $FN ($(wc -c < "$DL/$FN") Б)" \
-        || die "не удалось скачать $p"
+      fetch_h "https://api.github.com/repos/Slava-Shchipunov/awg-openwrt/releases/assets/$AID" "$DL/$FN" "Accept: application/octet-stream" && OKDL=1
+    fi
+    if [ "$OKDL" != "1" ]; then
+      rm -f "$DL/$FN"
+      fetch "$U" "$DL/$FN" && OKDL=1
+    fi
+    if [ "$OKDL" = "1" ] && [ -s "$DL/$FN" ]; then
+      echo "  скачан: $FN ($(wc -c < "$DL/$FN") Б)"
     else
-      fetch "$U" "$DL/$FN" \
-        && echo "  скачан: $FN ($(wc -c < "$DL/$FN") Б)" \
-        || die "не удалось скачать $p"
+      die "не удалось скачать $p — скачайте вручную: $U (и положите в $DL/$FN)"
     fi
   done
 fi

@@ -37,7 +37,7 @@
 | `ru-update.sh` (→ /etc/) | Обновление RU-списка с валидацией количества и откатом (`9694eaff06af6720257bbf85f68cc35f6d144444e8730bd060c22973a53c6701`) |
 | `backup.sh` (→ /etc/) | Бэкап конфига на USB, хранит последние 4 копии (`8527a568a414fd346ad879eb555d4f809a76174ef0ee84f9a1853af61fa52aaa`) |
 | `cron-setup.sh` | Расписание: ru-update понедельник 04:30, backup воскресенье 03:00, идемпотентно (`993f03a73bd56f893522d3218bd37a91b29ae54c19fcb845cc4ce6bfd3eac9ef`) |
-aa3e51cd92044982580066ddf82ea83c1ef718640b9c3ff1ec70d67a12d60d66
+| `fw-update.sh` | Обновление прошивки: проверка последнего стабильного релиза OpenWrt, контроль совместимости AmneziaWG (kmod под конкретное ядро), скачивание sysupgrade.bin + sha256sums (сверка; v1.1 понимает формат `hash *файл` в sha256sums 25.12.7+) и 4 APK AWG в /tmp (GitHub API asset с `Accept: application/octet-stream`, откат на прямой URL; v1.2 при лимите GitHub API 60/час берёт сохранённый `/tmp/awg-latest.json` и не перекачивает уже лежащие APK); прошивку не выполняет — sysupgrade -k вручную (`91fe7bc750d2fe6e4d75ac71b746e78e490715be027cfc300f0083bd975b1416`) |
 
 Быстрая проверка всего разом: `sh /root/scripts/status.sh`.
 
