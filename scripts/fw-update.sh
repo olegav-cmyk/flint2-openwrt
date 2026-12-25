@@ -2,6 +2,9 @@
 # ============================================================
 # fw-update.sh — проверка и скачивание обновления прошивки OpenWrt
 #               и совместимых пакетов AmneziaWG (Flint 2 / GL-MT6000)
+# v1.4, 25.12.2026: для не-AWG VPN-клиентов проверяется наличие их пакетов
+#   в официальных индексах целевого релиза (base/luci/packages/routing/telephony/video,
+#   target packages, kmods; разбор через `apk adbdump`, кэш /tmp/fw-index-<версия>).
 # v1.3, 25.12.2026: проверка совместимости учитывает выбранный VPN-клиент:
 #   --vpn awg|wireguard|openvpn|singbox|xray|openconnect|strongswan|zerotier|none|auto
 #   (или env VPN_CLIENT). AmneziaWG проверяется только когда выбран awg (или auto
@@ -94,6 +97,19 @@ vpn_label() {
   esac
 }
 
+vpn_pkgs() {
+  case "$1" in
+    wireguard)   echo "kmod-wireguard wireguard-tools luci-proto-wireguard rpcd-mod-wireguard" ;;
+    openvpn)     echo "openvpn-openssl luci-app-openvpn luci-i18n-openvpn-ru" ;;
+    singbox)     echo "sing-box" ;;
+    xray)        echo "xray-core v2ray-geoip v2ray-geosite" ;;
+    openconnect) echo "openconnect luci-proto-openconnect" ;;
+    strongswan)  echo "strongswan-default luci-app-strongswan-swanctl luci-i18n-strongswan-swanctl-ru" ;;
+    zerotier)    echo "zerotier" ;;
+    *) echo "" ;;
+  esac
+}
+
 URL_REL="https://downloads.openwrt.org/releases"
 URL_AWG="https://api.github.com/repos/Slava-Shchipunov/awg-openwrt/releases/latest"
 DL="/tmp"
@@ -181,6 +197,7 @@ FW_NAME="openwrt-${BEST}-${TARGET_FILE}-${PROFILE}-squashfs-sysupgrade.bin"
 
 # --- совместимость VPN-клиента с новым релизом ---------------------------
 AWG_OK=0
+VPN_OK=1
 if [ "$VPN_SEL" = "awg" ]; then
 echo "Проверка совместимости AmneziaWG с релизом $BEST ..."
 AJ="$DL/awg-latest.json"
@@ -226,12 +243,73 @@ else
   fi
   echo "  --force: скачиваю прошивку по вашему указанию."
 fi
+elif [ "$VPN_SEL" = "none" ]; then
+  echo "Проверка VPN-совместимости не требуется: VPN не выбран."
 else
-  echo "Проверка совместимости AmneziaWG не требуется: выбран VPN-клиент «$(vpn_label "$VPN_SEL")»."
-  if [ "$VPN_SEL" = "none" ]; then
-    echo "  VPN не используется — проверка VPN-совместимости пропущена."
+  echo "Проверка совместимости $(vpn_label "$VPN_SEL") с релизом $BEST ..."
+  VPN_PKGS=$(vpn_pkgs "$VPN_SEL")
+  IDXDIR="$DL/fw-index-$BEST"
+  LIST="$IDXDIR/packages.list"
+  mkdir -p "$IDXDIR"
+  if [ ! -s "$LIST" ]; then
+    IDXFAIL=0
+    for feed in base luci packages routing telephony video; do
+      f="$IDXDIR/feed-$feed.adb"
+      if [ ! -s "$f" ]; then
+        fetch "$URL_REL/$BEST/packages/$ARCH/$feed/packages.adb" "$f" || { rm -f "$f"; IDXFAIL=$((IDXFAIL + 1)); }
+      fi
+    done
+    f="$IDXDIR/target-packages.adb"
+    if [ ! -s "$f" ]; then
+      fetch "$URL_REL/$BEST/targets/$TARGET_URL/packages/packages.adb" "$f" || { rm -f "$f"; IDXFAIL=$((IDXFAIL + 1)); }
+    fi
+    KDIR=""
+    if fetch "$URL_REL/$BEST/targets/$TARGET_URL/kmods/" "$IDXDIR/kmods.html"; then
+      KDIR=$(grep -oE 'href="[0-9][^"/]+/"' "$IDXDIR/kmods.html" | head -n1 | sed 's/href="//;s/\/"//')
+    fi
+    if [ -n "$KDIR" ]; then
+      f="$IDXDIR/kmods.adb"
+      if [ ! -s "$f" ]; then
+        fetch "$URL_REL/$BEST/targets/$TARGET_URL/kmods/$KDIR/packages.adb" "$f" || { rm -f "$f"; IDXFAIL=$((IDXFAIL + 1)); }
+      fi
+    else
+      IDXFAIL=$((IDXFAIL + 1))
+    fi
+    : > "$LIST.tmp"
+    for f in "$IDXDIR"/*.adb; do
+      [ -s "$f" ] || continue
+      apk adbdump "$f" 2>/dev/null | sed -n 's/^  - name: //p' >> "$LIST.tmp"
+    done
+    sort -u "$LIST.tmp" > "$LIST.sorted" 2>/dev/null || cp "$LIST.tmp" "$LIST.sorted"
+    if [ -s "$LIST.sorted" ]; then
+      mv "$LIST.sorted" "$LIST"
+      rm -f "$LIST.tmp"
+      echo "$IDXFAIL" > "$IDXDIR/failed"
+    else
+      rm -f "$LIST.tmp" "$LIST.sorted"
+      die "не удалось получить индексы пакетов для $BEST (проверьте WAN или повторите позже)"
+    fi
+  fi
+  IDXFAIL=$(cat "$IDXDIR/failed" 2>/dev/null || echo 0)
+  MISSING_PKGS=""
+  for p in $VPN_PKGS; do
+    grep -qx "$p" "$LIST" || MISSING_PKGS="$MISSING_PKGS $p"
+  done
+  if [ -n "$MISSING_PKGS" ]; then
+    VPN_OK=0
+    echo "  НЕТ: в официальном фиде $BEST нет пакетов:$MISSING_PKGS"
+    [ "$IDXFAIL" -gt 0 ] && echo "  (не скачано индексов: $IDXFAIL — часть фидов могла быть недоступна)"
+    echo "  После прошивки на $BEST выбранный VPN-клиент не установится из фида."
+    if [ -z "$FORCE" ]; then
+      echo
+      echo "Скачивание прошивки отменено. Проверьте позже или выберите другой VPN-клиент."
+      echo "(если очень нужно — sh /root/scripts/fw-update.sh full --force)"
+      exit 2
+    fi
+    echo "  --force: скачиваю прошивку по вашему указанию."
   else
-    echo "  Пакеты выбранного клиента входят в официальный фид OpenWrt и ставятся из него после прошивки (мастер проверит при установке)."
+    echo "  OK: все пакеты $(vpn_label "$VPN_SEL") есть в фиде $BEST."
+    [ "$IDXFAIL" -gt 0 ] && echo "  (не скачано индексов: $IDXFAIL — после прошивки проверьте установку через мастер)"
   fi
 fi
 
@@ -292,5 +370,9 @@ echo "   sysupgrade -k $DL/$FW_NAME"
 echo "   или LuCI → System → Backup/Flash Firmware → галка Keep settings"
 echo "3) После перезагрузки: загрузите набор скриптов и установите нужные пакеты (мастер или sh /root/scripts/install.sh),"
 echo "   затем sh /root/scripts/status.sh — сводная проверка."
-[ "$VPN_SEL" = "awg" ] && [ "$AWG_OK" = "0" ] && echo "ВНИМАНИЕ: пакеты AmneziaWG под $BEST НЕ скачаны (не выпущены) — туннель после прошивки не поднимется."
+if [ "$VPN_SEL" = "awg" ] && [ "$AWG_OK" = "0" ]; then
+  echo "ВНИМАНИЕ: пакеты AmneziaWG под $BEST НЕ скачаны (не выпущены) — туннель после прошивки не поднимется."
+elif [ "$VPN_SEL" != "awg" ] && [ "$VPN_SEL" != "none" ] && [ "$VPN_OK" = "0" ]; then
+  echo "ВНИМАНИЕ: пакеты $(vpn_label "$VPN_SEL") в фиде $BEST не найдены — после прошивки клиент не установится."
+fi
 exit 0
