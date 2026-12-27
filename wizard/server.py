@@ -28,8 +28,6 @@ if REPO is None:
                 break
         else:
             REPO = APP_DIR.parent / "OpenWrt"
-if not (REPO / "scripts").is_dir() and Path("B:/AI/OpenWrt/scripts").is_dir():
-    REPO = Path("B:/AI/OpenWrt")
 WEB = APP_DIR / "web"
 PORT = 8787
 

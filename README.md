@@ -8,12 +8,12 @@
 
 **Готовая сборка без Python:** `OpenWrtWizard.exe` (Windows x64, ~14,3 МБ) приложена к релизу v6; внутри уже `web/`, `scripts/`, `data/`, `packages/`, `tools/`. Exe не подписан — SmartScreen может попросить «Подробнее» → «Выполнить всё равно».
 
-**Альтернатива без мастера:** пошаговая инструкция `docs/flint2-openwrt-setup.md` (v8.11) и скрипты `scripts/` — мастер использует эти же скрипты и файлы репозитория.
+**Альтернатива без мастера:** пошаговая инструкция `docs/flint2-openwrt-setup.md` (v8.12) и скрипты `scripts/` — мастер использует эти же скрипты и файлы репозитория.
 
 ## Что в наборе
 
 - **wizard/** — мастер настройки: `wizard/run-wizard.cmd` (запуск), `wizard/run-wizard.ps1`, `wizard/server.py`, `wizard/web/` (интерфейс), `wizard/README.md` (описание шагов и API), `wizard/requirements.txt` (`paramiko`).
-- **docs/flint2-openwrt-setup.md** — пошаговая инструкция (v8.11) для ручного/CLI пути (мастер использует те же шаги и скрипты). Все шаги, где это возможно, выполняются готовыми скриптами из `scripts/`; вручную остаются только GUI-этапы: прошивка, мастера LuCI/AdGuard Home, админка Tailscale, проброс портов на терминале провайдера.
+- **docs/flint2-openwrt-setup.md** — пошаговая инструкция (v8.12) для ручного/CLI пути (мастер использует те же шаги и скрипты). Все шаги, где это возможно, выполняются готовыми скриптами из `scripts/`; вручную остаются только GUI-этапы: прошивка, мастера LuCI/AdGuard Home, админка Tailscale, проброс портов на терминале провайдера.
 - **scripts/** — 18 скриптов автоматизации (busybox ash, без массивов и `[[ ]]`):
   - `awg-mgr.sh` (v1.2) — управление туннелем AmneziaWG: check / single / apply-conf / on / off / restart / fail-open; парсер .conf с заменой endpoint, PrivateKey не печатается; `single` оставляет пир с живым хендшейком, `apply-conf` сам создаёт network.awg и секцию пира на чистом роутере, пишет опции обфускации с фактическим префиксом `awg_` (пакет 25.12.6; детект по `proto_config_add_int "awg_jc"`) и поддерживает поля AmneziaWG 2.x;
   - `ru-direct.sh` (v10.1) — правила RU-direct: nft-набор RU-подсетей, fail-open, отдельная таблица `torrentdirect` — трафик Transmission идёт напрямую, мимо туннеля, а локальные сети LAN/Tailscale остаются в таблице 260 (иначе веб-морда :9091 не открывалась);
@@ -66,8 +66,9 @@ sh /root/scripts/amz-switch.sh current
 ```
 Профили лежат в `/etc/amz-servers/<код>.conf` (права 600); переключение идёт через `awg-mgr.sh apply-conf`.
 
-## Изменения набора v6 (инструкция v8.11)
+## Изменения набора v6 (инструкция v8.12)
 
+- Шаг 3 мастера больше не ссылается на локальный `B:\AI\OpenWrt`: в exe используется встроенный набор, при запуске из репозитория — каталог `wizard/` (или `OPENWRT_REPO`); жёстко прописанный fallback-путь удалён из `server.py`. Инструкция v8.12, exe пересобран.
 - Инструкция v8.11: добавлена готовая сборка `OpenWrtWizard.exe` в релизе v6 (PyInstaller onefile, без Python; внутрь упакованы web/scripts/data/packages/tools; неподписанный exe).
 - Инструкция v8.10: заголовок и целевой релиз — **OpenWrt 25.12.7** (`r33553-be3d18fc70`, ядро 6.12.122); в `firmware/` и `packages/` архива по-прежнему файлы 25.12.6, для 25.12.7 мастер ставит APK из `/root/scripts/awg-apk` или `fw-update.sh` берёт с GitHub.
 - **Лаунчер мастера**: `wizard/run-wizard.cmd` → `run-wizard.ps1` сам ищет Python 3.11+ (state-каталог, PATH, реестр PythonCore, окружение мастера Яндекс Станций); если Python нет — скачивает официальный установщик Python 3.13.17 с python.org, проверяет подпись Authenticode Python Software Foundation и ставит per-user в `%LOCALAPPDATA%\OpenWrtWizard\python`, затем создаёт venv и ставит `paramiko`; есть тест `wizard/test_startup.ps1`.

@@ -85,7 +85,7 @@
 
   <section class="step" id="step-upload">
     <div class="step-heading"><span class="step-number">3</span><h2>Загрузка набора скриптов</h2><span class="pill" id="upload-pill">не загружен</span></div>
-    <p class="step-lead">Кладёт на роутер скрипты из <code>B:\AI\OpenWrt</code>: <code>data/*.txt</code> и <code>ru-direct.sh / ru-update.sh / backup.sh</code> → <code>/etc/</code>, остальные скрипты → <code>/root/scripts/</code>, пакеты <code>*.apk</code> → <code>/tmp/</code> и <code>/root/scripts/awg-apk/</code>. Пути прописываются в <code>/etc/sysupgrade.conf</code>, чтобы скрипты и профили Amnezia пережили прошивку с сохранением настроек.</p>
+    <p class="step-lead">Кладёт на роутер готовый набор мастера: в exe он уже встроен, при запуске из репозитория берётся из его каталога (<code>scripts/</code>, <code>data/</code>, <code>packages/</code>, <code>tools/</code>; можно указать свой через <code>OPENWRT_REPO</code>). <code>data/*.txt</code> и <code>ru-direct.sh / ru-update.sh / backup.sh</code> → <code>/etc/</code>, остальные скрипты → <code>/root/scripts/</code>, пакеты <code>*.apk</code> → <code>/tmp/</code> и <code>/root/scripts/awg-apk/</code>. Пути прописываются в <code>/etc/sysupgrade.conf</code>, чтобы скрипты и профили Amnezia пережили прошивку с сохранением настроек.</p>
     <div class="actions"><button type="button" class="primary" data-action="upload">Загрузить набор на роутер сейчас</button></div>
     <p class="muted small">При прошивке роутера мастер сам загрузит набор до и после перезагрузки — нажимать эту кнопку для прошивки не обязательно. Кнопка нужна, если прошивку не делаете или обновили репозиторий.</p>
   </section>
