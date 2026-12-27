@@ -14,13 +14,18 @@ USB) — на экране короткая пошаговая инструкц�
 
 ## Запуск
 
-Дважды щёлкните `run-wizard.cmd` (или `run-wizard.ps1`). При первом запуске скрипт
-создаст окружение Python в `%LOCALAPPDATA%\OpenWrtWizard\venv` и поставит `paramiko`.
-Затем откроется браузер на `http://127.0.0.1:8787/`.
+Дважды щёлкните `run-wizard.cmd` (или `run-wizard.ps1`). Лаунчер сам ищет Python 3.11+
+(в `%LOCALAPPDATA%\OpenWrtWizard\python`, PATH, реестре PythonCore, а также окружение
+мастера Яндекс Станций). Если Python не найден, `run-wizard.ps1` скачивает официальный
+установщик Python 3.13.17 с python.org (amd64/arm64/x86), проверяет подпись Authenticode
+Python Software Foundation и ставит его для текущего пользователя в
+`%LOCALAPPDATA%\OpenWrtWizard\python`. Затем создаётся окружение
+`%LOCALAPPDATA%\OpenWrtWizard\venv`, ставится `paramiko` и открывается браузер на
+`http://127.0.0.1:8787/`.
 
-Требования: Windows 10/11, Python 3.11+ в системе (или установленный ранее мастер
-Яндекс Станций — его окружение с paramiko можно использовать вручную), доступ по SSH
-к роутеру (Dropbear, порт 22) и каталог репозитория со `scripts/`, `data/`, `packages/`.
+Требования: Windows 10/11, доступ по SSH к роутеру (Dropbear, порт 22) и каталог
+репозитория со `scripts/`, `data/`, `packages/`. Python в системе не обязателен —
+при отсутствии он будет скачан и установлен автоматически (нужен интернет).
 
 ## Шаги мастера
 
