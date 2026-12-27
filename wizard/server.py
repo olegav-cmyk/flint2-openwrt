@@ -15,15 +15,19 @@ try:
 except ImportError:
     sys.exit("Не установлен paramiko. Запустите run-wizard.cmd (он поставит зависимости) или: python -m pip install -r requirements.txt")
 
-APP_DIR = Path(__file__).resolve().parent
-REPO = Path(os.environ.get("OPENWRT_REPO") or "")
-if not REPO:
-    for _cand in (APP_DIR.parent, APP_DIR.parent / "OpenWrt"):
-        if (_cand / "scripts").is_dir():
-            REPO = _cand
-            break
+FROZEN = bool(getattr(sys, "frozen", False))
+APP_DIR = Path(getattr(sys, "_MEIPASS", None) or Path(__file__).resolve().parent)
+REPO = Path(os.environ["OPENWRT_REPO"]) if os.environ.get("OPENWRT_REPO") else None
+if REPO is None:
+    if FROZEN and (APP_DIR / "repo" / "scripts").is_dir():
+        REPO = APP_DIR / "repo"
     else:
-        REPO = APP_DIR.parent / "OpenWrt"
+        for _cand in (APP_DIR.parent, APP_DIR.parent / "OpenWrt"):
+            if (_cand / "scripts").is_dir():
+                REPO = _cand
+                break
+        else:
+            REPO = APP_DIR.parent / "OpenWrt"
 if not (REPO / "scripts").is_dir() and Path("B:/AI/OpenWrt/scripts").is_dir():
     REPO = Path("B:/AI/OpenWrt")
 WEB = APP_DIR / "web"
@@ -1588,6 +1592,7 @@ def main():
         threading.Thread(target=auto_connect, daemon=True).start()
     url = f"http://127.0.0.1:{a.port}/"
     print(f"Мастер роутера Flint 2: {url}")
+    print(f"Каталог данных: {REPO} (frozen={FROZEN}, app={APP_DIR})", flush=True)
     print("Не закрывайте это окно во время операций. Ctrl+C — выход.")
     if not a.no_browser:
         threading.Timer(0.6, lambda: webbrowser.open(url)).start()

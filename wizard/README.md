@@ -27,6 +27,20 @@ Python Software Foundation и ставит его для текущего пол
 репозитория со `scripts/`, `data/`, `packages/`. Python в системе не обязателен —
 при отсутствии он будет скачан и установлен автоматически (нужен интернет).
 
+## Готовая сборка exe (без Python)
+
+В релизе v6 лежит `OpenWrtWizard.exe` (Windows x64, ~14,3 МБ): собран PyInstaller `--onefile --console` из `wizard/server.py`; внутрь упакованы `web/`, `scripts/`, `data/`, `packages/`, `tools/` (при старте распаковываются в `%TEMP%\_MEI…`, поэтому исходники репозитория рядом не нужны). Python и `paramiko` в системе не требуются; пароль/настройки по-прежнему хранятся в `%LOCALAPPDATA%\OpenWrtWizard\config.json`. Двойной щелчок открывает браузер `http://127.0.0.1:8787/`; окно консоли не закрывать, пока идёт операция.
+
+Ограничения: только 64-битная Windows; exe не подписан — SmartScreen/антивирус может предупредить («Подробнее» → «Выполнить всё равно»).
+
+Пересборка (из корня репозитория, в окружении с `pyinstaller` и `paramiko`):
+
+```powershell
+python -m PyInstaller --noconfirm --onefile --console --name OpenWrtWizard ^
+  --add-data "wizard/web;web" --add-data "scripts;repo/scripts" --add-data "data;repo/data" ^
+  --add-data "packages;repo/packages" --add-data "tools;repo/tools" wizard/server.py
+```
+
 ## Шаги мастера
 
 1. **Подключение** — IP (по умолчанию 192.168.0.1), пользователь root, пароль.
