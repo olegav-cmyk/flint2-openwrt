@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Мастер настройки роутера Flint 2: прошивка OpenWrt, установка приложений, диагностика.">
+<title>Мастер роутера Flint 2</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header>
+  <div class="brand">РОУТЕР<span>мастер настройки Flint 2</span></div>
+  <div class="header-actions">
+    <span id="conn-pill" class="pill">не подключён</span>
+  </div>
+</header>
+<main>
+  <section class="intro">
+    <div>
+      <p class="eyebrow">GL-MT6000 · OPENWRT 25.12.6</p>
+      <h1>Настройка роутера <em>Flint 2</em><br>без командной строки</h1>
+      <p class="lead">Подключитесь по SSH, прошейте OpenWrt, установите приложения и проверьте здоровье роутера. Автоматические шаги — кнопками, где нужно ручное действие — короткая инструкция на экране.</p>
+    </div>
+    <p class="intro-note">Пароль root сохраняется на этом ПК<br>в зашифрованном виде (Windows DPAPI).<br><small>Перед прошивкой сделайте резервную копию.</small></p>
+  </section>
+
+  <p id="status" role="status"></p>
+
+  <section id="activity" class="activity" hidden>
+    <div class="activity-head">
+      <strong id="act-title"></strong>
+      <span id="act-state" class="pill"></span>
+    </div>
+    <pre id="act-log"></pre>
+  </section>
+
+  <nav class="setup-nav" aria-label="Шаги мастера">
+    <a href="#step-connect">1. Подключение</a>
+    <a href="#step-vpn">2. VPN-клиент</a>
+    <a href="#step-upload">3. Набор скриптов</a>
+    <a href="#step-flash">4. Прошивка</a>
+    <a href="#step-network">5. Сеть и Wi-Fi</a>
+    <a href="#step-apps">6. Приложения</a>
+    <a href="#step-servers" id="nav-servers">7. Серверы Amnezia</a>
+    <a href="#step-diag">8. Диагностика</a>
+  </nav>
+
+  <section class="step" id="step-connect">
+    <div class="step-heading"><span class="step-number">1</span><h2>Подключение к роутеру</h2><span class="pill" id="conn-step-pill">шаг 1</span></div>
+    <p class="step-lead">SSH должен быть включён (в OpenWrt это Dropbear, по умолчанию порт 22). Пароль — тот, что задан для пользователя root.</p>
+    <form id="connect-form" class="form-grid" autocomplete="off">
+      <label>IP роутера<input id="f-host" value="192.168.0.1" placeholder="192.168.0.1" spellcheck="false"></label>
+      <label>Пользователь<input id="f-user" value="root" spellcheck="false"></label>
+      <label class="wide">Пароль root<input id="f-pass" type="password" placeholder="пароль запомнится после первого входа" autocomplete="new-password"><small id="pass-hint" class="muted" style="font-weight:400"></small></label>
+      <div class="wide actions">
+        <button type="submit" class="primary">Подключиться</button>
+        <button type="button" class="secondary" data-action="disconnect">Отключиться</button>
+      </div>
+    </form>
+    <div class="facts" id="router-facts"><p class="muted">Подключитесь, чтобы увидеть модель, версию OpenWrt, адреса и состояние туннеля.</p></div>
+    <p class="notice" id="connect-error" hidden></p>
+  </section>
+
+  <section class="step" id="step-vpn">
+    <div class="step-heading"><span class="step-number">2</span><h2>VPN-клиент</h2><span class="pill" id="vpn-pill">не выбран</span></div>
+    <p class="step-lead">Выберите, что роутер будет использовать для VPN — или «Без VPN», если VPN не нужен. Мастер проверит совместимость с прошивкой и архитектурой роутера, затем скачает и установит пакеты. Настройка самого подключения (конфиг сервера) делается вручную по короткой инструкции.</p>
+    <div id="vpn-choices" class="vpn-grid"></div>
+    <div id="vpn-panel" class="subcard" hidden>
+      <div class="vpn-head">
+        <h3 id="vpn-name"></h3>
+        <span id="vpn-installed" class="pill"></span>
+      </div>
+      <p id="vpn-desc" class="muted small"></p>
+      <p id="vpn-packages" class="muted small"></p>
+      <div class="actions">
+        <button type="button" class="secondary" id="vpn-check-btn" data-action="vpn_check">Проверить совместимость</button>
+        <button type="button" class="primary" id="vpn-install-btn" data-action="vpn_install">Скачать и установить</button>
+        <button type="button" class="secondary" id="vpn-toggle-btn" data-action="vpn_toggle" hidden>Отключить VPN</button>
+        <button type="button" class="danger" id="vpn-remove-btn" data-action="vpn_remove">Удалить VPN-пакет</button>
+      </div>
+      <div id="vpn-check-result" class="vpn-result"></div>
+      <details id="vpn-manual-box"><summary>Как настроить выбранный VPN</summary><ol class="setup-instructions" id="vpn-manual"></ol></details>
+    </div>
+  </section>
+
+  <section class="step" id="step-upload">
+    <div class="step-heading"><span class="step-number">3</span><h2>Загрузка набора скриптов</h2><span class="pill" id="upload-pill">не загружен</span></div>
+    <p class="step-lead">Кладёт на роутер скрипты из <code>B:\AI\OpenWrt</code>: <code>data/*.txt</code> и <code>ru-direct.sh / ru-update.sh / backup.sh</code> → <code>/etc/</code>, остальные скрипты → <code>/root/scripts/</code>, пакеты <code>*.apk</code> → <code>/tmp/</code> и <code>/root/scripts/awg-apk/</code>. Пути прописываются в <code>/etc/sysupgrade.conf</code>, чтобы скрипты и профили Amnezia пережили прошивку с сохранением настроек.</p>
+    <div class="actions"><button type="button" class="primary" data-action="upload">Загрузить набор на роутер сейчас</button></div>
+    <p class="muted small">При прошивке роутера мастер сам загрузит набор до и после перезагрузки — нажимать эту кнопку для прошивки не обязательно. Кнопка нужна, если прошивку не делаете или обновили репозиторий.</p>
+  </section>
+
+  <section class="step" id="step-flash">
+    <div class="step-heading"><span class="step-number">4</span><h2>Прошивка OpenWrt</h2><span class="pill" id="flash-pill">проверка</span></div>
+    <p class="step-lead">Скрипт проверяет последний стабильный релиз OpenWrt и совместимость выбранного VPN-клиента (AmneziaWG — по релизу пакетов AWG; остальные — пакеты из официального фида). Прошивка выполняется только по явному подтверждению. Перед прошивкой мастер сам загружает набор скриптов и сохраняет его в бэкапе настроек; после перезагрузки автоматически переподключается (в том числе по новому адресу), заново загружает набор и ставит выбранный VPN-пакет.</p>
+    <p id="flash-vpn-note" class="job-line"></p>
+    <p id="firmware-local" class="job-line">Локальная прошивка: <span class="muted">поиск...</span></p>
+    <div class="actions">
+      <button type="button" class="secondary" data-action="fw_check">Проверить обновления</button>
+      <button type="button" class="secondary" data-action="fw_download">Скачать обновление в /tmp</button>
+    </div>
+    <details open>
+      <summary>Ручной способ — через LuCI (нужно на заводской прошивке GL.iNet)</summary>
+      <ol class="setup-instructions">
+        <li>Подключите ПК кабелем к любому LAN-порту (кроме LAN1).</li>
+        <li>Заводская GL.iNet: откройте <code>http://192.168.8.1</code> → System → Upgrade, загрузите <code>…sysupgrade.bin</code>. На вопрос о настройках выберите <b>Do not keep configuration</b>. Не отключайте питание 3–5 минут.</li>
+        <li>OpenWrt → OpenWrt: <code>http://192.168.0.1/cgi-bin/luci/admin/system/flashops</code>, файл <code>…sysupgrade.bin</code>, галочка <b>Keep settings and configuration</b>.</li>
+        <li>Прошивать только <code>sysupgrade.bin</code>; <code>factory.bin</code> — нельзя.</li>
+      </ol>
+    </details>
+    <details>
+      <summary>Автоматическая прошивка по SSH (когда роутер уже на OpenWrt)</summary>
+      <ol class="setup-instructions">
+        <li>Прошивка заливается в <code>/tmp</code>, SHA-256 сверяется с локальным файлом. Перед этим мастер загружает набор скриптов и прописывает его в <code>/etc/sysupgrade.conf</code>.</li>
+        <li>Выполняется <code>/etc/backup.sh</code>, затем <code>sysupgrade -k</code> — настройки сохраняются (APK AWG для новой версии откладываются в <code>/root/scripts/awg-apk</code>).</li>
+        <li>Мастер ждёт перезагрузку и сам переподключается по старому адресу или <code>192.168.1.1</code> с сохранённым паролем, заново загружает набор скриптов и устанавливает выбранный VPN-пакет. Если адрес/пароль изменились — подключитесь на шаге 1: мастер дозавершит установку. <b>Не выключайте питание!</b></li>
+      </ol>
+      <label class="check"><input type="checkbox" id="flash-confirm"> <span>Понимаю, что роутер перезагрузится и связь прервётся. Прошивка только sysupgrade.bin, питание не выключать.</span></label>
+      <div class="actions"><button type="button" class="danger" id="flash-btn" data-action="flash" disabled>Прошить сейчас по SSH (sysupgrade -k)</button></div>
+    </details>
+  </section>
+
+  <section class="step" id="step-network">
+    <div class="step-heading"><span class="step-number">5</span><h2>Сеть и Wi-Fi</h2></div>
+    <p class="step-lead">После прошивки OpenWrt роутер обычно доступен на 192.168.0.1 (или 192.168.1.1 сразу после первой загрузки).</p>
+    <div class="two-col">
+      <div class="subcard">
+        <h3>LAN-адрес</h3>
+        <p class="muted small">Роутер стоит за ZTE-терминалом МТС (сеть 192.168.1.x), поэтому LAN переводят на 192.168.0.1. SSH-сессия оборвётся, подключайтесь по новому адресу.</p>
+        <div class="inline-form">
+          <input id="lan-ip" value="192.168.0.1" placeholder="192.168.0.1">
+          <button type="button" class="secondary" data-action="setup_lan">Сменить LAN</button>
+        </div>
+      </div>
+      <div class="subcard">
+        <h3>WAN — вручную</h3>
+        <ol class="setup-instructions">
+          <li>LuCI: <code>Сеть → Интерфейсы → wan → Изменить</code>.</li>
+          <li>Протокол <b>DHCP-клиент</b> (для МТС-оптики через ZTE), сохранить и применить.</li>
+          <li>Проверьте, что на wan появился адрес из сети ZTE (например 192.168.1.7).</li>
+        </ol>
+      </div>
+    </div>
+    <div class="subcard">
+      <h3>Wi-Fi 2,4 и 5 ГГц</h3>
+      <p class="muted small">Скрипт включает и радио, и секции SSID (после прошивки они выключены). Пароль — минимум 8 символов.</p>
+      <div class="form-grid">
+        <label>SSID 2,4 ГГц<input id="w-ssid2" value="Netgear-2G"></label>
+        <label>Пароль 2,4 ГГц<input id="w-pass2" type="password" placeholder="мин. 8 символов"></label>
+        <label>SSID 5 ГГц<input id="w-ssid5" value="Netgear-5G"></label>
+        <label>Пароль 5 ГГц<input id="w-pass5" type="password" placeholder="мин. 8 символов"></label>
+      </div>
+      <div class="actions"><button type="button" class="primary" data-action="setup_wifi">Настроить Wi-Fi</button></div>
+    </div>
+  </section>
+
+
+  <section class="step" id="step-apps">
+    <div class="step-heading"><span class="step-number">6</span><h2>Приложения и сервисы</h2></div>
+    <p class="step-lead">Отметьте галочками нужные приложения и нажмите общую кнопку: «Установить», «Включить», «Отключить», «Удалить», «Проверить (новые версии)» или «Обновить». Особенные кнопки приложения — в строке рядом с названием. Пакеты ставятся из официальных репозиториев OpenWrt по WAN; после прошивки мастер восстанавливает приложения, установленные до неё. AmneziaWG ставится из локальных <code>/tmp/*.apk</code> (загружены на шаге 3).</p>
+    <div class="apps-toolbar actions" id="apps-toolbar" role="group" aria-label="Действия с отмеченными приложениями">
+      <label class="check apps-all"><input type="checkbox" id="apps-all"><span>Все</span></label>
+      <button type="button" class="primary" data-action="apps_batch" data-op="install">Установить</button>
+      <button type="button" class="secondary" data-action="apps_batch" data-op="on">Включить</button>
+      <button type="button" class="secondary" data-action="apps_batch" data-op="off">Отключить</button>
+      <button type="button" class="danger" data-action="apps_batch" data-op="remove">Удалить</button>
+      <button type="button" class="secondary" data-action="apps_batch" data-op="check">Проверить (новые версии)</button>
+      <button type="button" class="secondary" data-action="apps_batch" data-op="update">Обновить</button>
+    </div>
+    <div id="apps" class="app-list"></div>
+    <div class="subcard">
+      <h3>Маршрутизация и обслуживание</h3>
+      <div class="actions">
+        <button type="button" class="secondary" data-action="script" data-name="ru-direct.sh" data-arg="apply">Применить RU-direct</button>
+        <button type="button" class="secondary" data-action="script" data-name="ru-direct.sh" data-arg="check">Проверить правила</button>
+        <button type="button" class="secondary" data-action="script" data-name="ru-update.sh" data-arg="">Обновить RU-список</button>
+        <button type="button" class="secondary" data-action="script" data-name="cron-setup.sh" data-arg="">Настроить cron</button>
+        <button type="button" class="secondary" data-action="script" data-name="backup.sh" data-arg="">Сделать бэкап конфига</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="step" id="step-servers">
+    <div class="step-heading"><span class="step-number">7</span><h2>Серверы Amnezia Premium</h2></div>
+    <p class="step-lead">Готовые профили лежат в <code>/etc/amz-servers/*.conf</code>. Переключение занимает около 25 секунд и проверяет хендшейк.</p>
+    <div id="profiles" class="profiles"><span class="muted">Подключитесь, чтобы увидеть профили.</span></div>
+    <div class="notice">
+      Добавить или обновить профили можно только с ПК (нужен установленный AmneziaVPN и ключ подписки <code>vpn://…</code>):
+      <code>python tools\amz-fetch.py --key "vpn://…" --ip 192.168.0.1 de nl se fr cz</code>.
+      Один профиль занимает слот устройства в подписке (лимит 7); освободить: <code>--revoke &lt;код&gt;</code>.
+    </div>
+  </section>
+
+  <section class="step" id="step-diag">
+    <div class="step-heading"><span class="step-number">8</span><h2>Диагностика</h2></div>
+    <div class="actions">
+      <button type="button" class="primary" data-action="script" data-name="status.sh" data-arg="">Полная проверка (status.sh)</button>
+      <button type="button" class="secondary" data-action="script" data-name="awg-mgr.sh" data-arg="check">Проверить туннель AWG</button>
+      <button type="button" class="secondary" data-action="script" data-name="dns-aguard.sh" data-arg="check">Проверить DNS/AdGuard</button>
+    </div>
+    <p class="muted small">Вывод команд появится в панели операции сверху.</p>
+  </section>
+</main>
+<footer>Мастер роутера Flint 2 · локальный интерфейс на 127.0.0.1 · пароль не сохраняется</footer>
+<script src="app.js"></script>
+</body>
+</html>
