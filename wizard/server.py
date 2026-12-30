@@ -5,7 +5,7 @@
 Локальный веб-сервер: подключение по SSH, прошивка, загрузка набора скриптов
 из каталога репозитория (рядом со wizard/ или OPENWRT_REPO), установка приложений и диагностика.
 """
-import argparse, base64, codecs, hashlib, json, os, re, shlex, sys, threading, time, webbrowser
+import argparse, base64, codecs, hashlib, json, os, re, secrets, shlex, shutil, subprocess, sys, threading, time, urllib.request, webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
@@ -100,6 +100,29 @@ VPN_CLIENTS = [
 ]
 VPN_BY_ID = {v["id"]: v for v in VPN_CLIENTS}
 CONFIG_PATH = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "OpenWrtWizard" / "config.json"
+
+BOT_DIR = "station-bot"
+BOT_REMOTE = "/opt/station-bot"
+BOT_INIT = "/etc/init.d/station-bot"
+BOT_PERSIST = [BOT_REMOTE, BOT_INIT]
+BOT_DEFAULTS = {
+    "deepseek_base_url": "https://api.deepseek.com",
+    "model": "deepseek-flash",
+    "web_search": True,
+    "require_mention": False,
+    "knowledge_path": "/opt/station-bot/knowledge.json",
+    "data_dir": "/opt/station-bot/data",
+    "control_bind": "0.0.0.0",
+    "control_port": 18977,
+    "lease_ttl_seconds": 20,
+    "startup_grace_seconds": 4,
+    "poll_timeout": 2,
+    "max_history": 8,
+    "max_file_bytes": 8388608,
+    "max_image_bytes": 6291456,
+    "max_log_chars": 24000,
+    "api_timeout": 150,
+}
 
 
 def _dpapi(data, decrypt):
@@ -285,6 +308,8 @@ echo "vnstat=$(test -f /etc/init.d/vnstat -o -f /etc/init.d/vnstatd && echo 1 ||
 echo "tailscale=$(command -v tailscale >/dev/null 2>&1 && echo 1 || echo 0)"
 echo "adguard=$(ls /etc/init.d/AdGuardHome /etc/init.d/adguardhome /usr/bin/AdGuardHome 2>/dev/null | head -n1 | grep -q . && echo 1 || echo 0)"
 echo "web=$(test -f /etc/init.d/nginx && echo 1 || echo 0)"
+echo "bot=$(test -x /opt/station-bot/station-bot && test -x /etc/init.d/station-bot && echo 1 || echo 0)"
+echo "bot_config=$(test -f /opt/station-bot/config.json && echo 1 || echo 0)"
 echo "run_awg=$(ifstatus awg 2>/dev/null | grep -q '"up": true' && echo 1 || echo 0)"
 echo "run_wireguard=$(wg show interfaces 2>/dev/null | grep -q . && echo 1 || echo 0)"
 echo "run_openvpn=$(pidof openvpn >/dev/null 2>&1 && echo 1 || echo 0)"
@@ -300,6 +325,7 @@ echo "run_vnstat=$(pidof vnstatd >/dev/null 2>&1 && echo 1 || echo 0)"
 echo "run_tailscale=$(pidof tailscaled >/dev/null 2>&1 && echo 1 || echo 0)"
 echo "run_adguard=$(pidof AdGuardHome >/dev/null 2>&1 && echo 1 || echo 0)"
 echo "run_web=$(pidof nginx >/dev/null 2>&1 && echo 1 || echo 0)"
+echo "run_bot=$(pidof station-bot >/dev/null 2>&1 && echo 1 || echo 0)"
 echo "rudirect=$(nft list table inet rudirect >/dev/null 2>&1 && echo 1 || echo 0)"
 echo "profiles=$(ls /etc/amz-servers/*.conf 2>/dev/null | sed 's#.*/##;s#\.conf$##' | tr '\n' ',')"
 echo "active=$(cat /etc/amz-servers/active 2>/dev/null)"
@@ -592,6 +618,7 @@ def finish_post_flash(jid):
     log_line(jid, "\n== После прошивки: ставлю выбранный VPN-клиент...\n")
     ok = install_vpn_auto(jid, STATE.get("vpn_client") or "none")
     apps_ok = restore_apps_after_flash(jid)
+    restore_bot_after_flash(jid)
     with LOCK:
         STATE["post_flash_pending"] = False
         STATE["pre_flash_apps"] = []
@@ -1297,6 +1324,450 @@ def action_vpn_install(jid, client):
     return rc
 
 
+def bot_assets():
+    base = REPO / BOT_DIR
+    return {"binary": base / "station-bot", "knowledge": base / "knowledge.json",
+            "init": base / "init.d" / "station-bot", "bridge": base / "station-router-bridge.exe"}
+
+
+def bot_assets_error():
+    missing = [str(p.relative_to(REPO)) for p in bot_assets().values() if not p.is_file()]
+    return ("в наборе мастера нет файлов Telegram-помощника: " + ", ".join(missing)) if missing else ""
+
+
+def bot_platform_error(info):
+    model = str((info or {}).get("model") or "").lower()
+    arch = str((info or {}).get("arch") or "").lower()
+    if "mt6000" not in model:
+        return "Telegram-помощник поддерживается только на Flint 2 (GL-MT6000); модель: " + (model or "неизвестна")
+    if not arch.startswith("aarch64"):
+        return "Telegram-помощник требует aarch64; архитектура роутера: " + (arch or "неизвестна")
+    return ""
+
+
+def bot_pc_paths():
+    local = Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local"))
+    roaming = Path(os.environ.get("APPDATA") or (Path.home() / "AppData" / "Roaming"))
+    d = local / "OpenWrtWizard" / "station-bot"
+    startup = roaming / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup" / "StationRouterBridge.vbs"
+    return d, startup
+
+
+def _bot_read_json(path):
+    try:
+        value = json.loads(Path(path).read_text(encoding="utf-8"))
+        return value if isinstance(value, dict) else {}
+    except Exception:
+        return {}
+
+
+def bot_pc_existing_config():
+    d, startup = bot_pc_paths()
+    cfg = d / "bridge_config.json"
+    if cfg.is_file():
+        return _bot_read_json(cfg)
+    if startup.is_file():
+        try:
+            text = startup.read_text(encoding="mbcs", errors="ignore")
+        except Exception:
+            text = startup.read_text(encoding="utf-8", errors="ignore")
+        m = re.search(r'--config\s+"{1,2}([^"]+)"{1,2}', text)
+        if m:
+            legacy = Path(m.group(1))
+            if legacy.is_file():
+                return _bot_read_json(legacy)
+    return {}
+
+
+def bot_pc_config(existing, cfg):
+    pc = dict(existing or {})
+    pc["router_url"] = f"http://{STATE['host']}:{cfg['control_port']}"
+    pc["secret"] = cfg["bridge_secret"]
+    pc.setdefault("interval_seconds", 2)
+    pc.setdefault("timeout_seconds", 5)
+    if not str(pc.get("queue_dir") or "").strip():
+        pc["queue_dir"] = "B:/AI/Yandex/release-queue"
+    if not str(pc.get("hermes_home") or "").strip():
+        pc["hermes_home"] = str((Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "hermes").replace("\\", "/"))
+    if not str(pc.get("log_path") or "").strip():
+        pc["log_path"] = "bridge.log"
+    return pc
+
+
+def bot_vbs_text(exe, cfg):
+    return ('Set sh = CreateObject("WScript.Shell")\n'
+            'sh.Run """' + str(exe) + '"" --config ""' + str(cfg) + '""", 0, False\n')
+
+
+def bot_pc_status():
+    d, startup = bot_pc_paths()
+    exe, cfg = d / "station-router-bridge.exe", d / "bridge_config.json"
+    startup_ok = False
+    if startup.is_file():
+        try:
+            text = startup.read_text(encoding="mbcs", errors="ignore")
+        except Exception:
+            text = startup.read_text(encoding="utf-8", errors="ignore")
+        startup_ok = str(exe) in text and str(cfg) in text
+    return {"installed": exe.is_file() and cfg.is_file(), "startup": startup_ok, "dir": str(d)}
+
+
+def parse_allowed_chats(value):
+    if isinstance(value, list):
+        items = [str(x).strip() for x in value]
+    else:
+        items = [x for x in re.split(r"[\s,;]+", str(value or "").strip()) if x]
+    out = []
+    for item in items:
+        if not re.fullmatch(r"-?\d{1,20}", item):
+            raise RuntimeError("allowed_chats: укажите числовые ID чатов через запятую")
+        out.append(int(item))
+    return out
+
+
+def build_bot_config(existing, p):
+    cfg = dict(existing or {})
+    for k, v in BOT_DEFAULTS.items():
+        cfg.setdefault(k, v)
+    token = str(p.get("telegram_bot_token") or "").strip()
+    if token:
+        if any(ch.isspace() for ch in token):
+            raise RuntimeError("некорректный telegram_bot_token")
+        cfg["telegram_bot_token"] = token
+    elif not str(cfg.get("telegram_bot_token") or "").strip():
+        raise RuntimeError("укажите telegram_bot_token (или сохраните существующий)")
+    key = str(p.get("deepseek_api_key") or "").strip()
+    if key:
+        if any(ch.isspace() for ch in key):
+            raise RuntimeError("некорректный deepseek_api_key")
+        cfg["deepseek_api_key"] = key
+    elif not str(cfg.get("deepseek_api_key") or "").strip():
+        raise RuntimeError("укажите deepseek_api_key (или сохраните существующий)")
+    chats_raw = str(p.get("allowed_chats") or "").strip()
+    if chats_raw:
+        chats = parse_allowed_chats(chats_raw)
+        if not chats:
+            raise RuntimeError("allowed_chats: укажите хотя бы один ID чата")
+        cfg["allowed_chats"] = chats
+    elif not isinstance(cfg.get("allowed_chats"), list) or not cfg.get("allowed_chats"):
+        raise RuntimeError("укажите allowed_chats — хотя бы один числовой ID чата")
+    model = str(p.get("model") or "").strip() or str(cfg.get("model") or "deepseek-flash")
+    if not re.fullmatch(r"[A-Za-z0-9._:/-]{1,64}", model):
+        raise RuntimeError("некорректное имя модели")
+    cfg["model"] = model
+    raw_port = p.get("control_port")
+    if raw_port not in (None, ""):
+        try:
+            port = int(str(raw_port).strip())
+        except Exception:
+            raise RuntimeError("control_port должен быть числом 1024–65535")
+    else:
+        try:
+            port = int(cfg.get("control_port") or 18977)
+        except Exception:
+            port = 18977
+    if not (1024 <= port <= 65535):
+        raise RuntimeError("control_port должен быть в диапазоне 1024–65535")
+    cfg["control_port"] = port
+    secret = str(p.get("bridge_secret") or "").strip()
+    if secret:
+        if not re.fullmatch(r"\S{8,128}", secret):
+            raise RuntimeError("bridge_secret должен быть не короче 8 символов, без пробелов")
+        cfg["bridge_secret"] = secret
+    elif not str(cfg.get("bridge_secret") or "").strip():
+        cfg["bridge_secret"] = secrets.token_urlsafe(32)
+    return cfg
+
+
+def bot_scrub(text, secrets_values=()):
+    s = str(text or "")
+    for value in secrets_values:
+        if value:
+            s = s.replace(str(value), "[REDACTED]")
+    return re.sub(r"\b\d{5,}:[A-Za-z0-9_-]{20,}\b", "[REDACTED]", s)
+
+
+def bot_sftp_connect(jid):
+    c = ssh_connect()
+    try:
+        return c, c.open_sftp()
+    except Exception as e:
+        log_line(jid, f"SFTP недоступен ({e}) — ставлю openssh-sftp-server...\n")
+        c.close()
+        ensure_dns(jid)
+        rc, out = ssh_run("apk update && apk add openssh-sftp-server", timeout=300)
+        if out.strip():
+            log_line(jid, out[-1500:].rstrip() + "\n")
+        log_line(jid, f"[код возврата {rc}]\n")
+        if rc != 0:
+            raise RuntimeError("не удалось установить openssh-sftp-server для загрузки файлов")
+        c = ssh_connect()
+        return c, c.open_sftp()
+
+
+def bot_check_remote(jid, secrets_values=()):
+    rc, out = ssh_run(f"/opt/station-bot/station-bot --config /opt/station-bot/config.json --check", timeout=180)
+    data = None
+    for line in out.splitlines():
+        line = line.strip()
+        if line.startswith("{"):
+            try:
+                data = json.loads(line)
+                break
+            except Exception:
+                data = None
+    if rc == 0 and isinstance(data, dict) and data.get("ok"):
+        bot = data.get("bot")
+        username = bot.get("username") if isinstance(bot, dict) else ""
+        note = f", бот @{username}" if username else ", но Telegram getMe не ответил — проверьте токен и WAN"
+        log_line(jid, f"Проверка --check: OK{note}, версия {data.get('version', '?')}, control {data.get('control', '')}\n")
+        return True
+    msg = bot_scrub(out.strip(), secrets_values)
+    log_line(jid, f"Проверка --check не прошла (код {rc})" + (f": {msg[-500:]}" if msg else "") + "\n")
+    return False
+
+
+def bot_verify_control(jid, cfg):
+    try:
+        req = urllib.request.Request(f"http://{STATE['host']}:{int(cfg['control_port'])}/api/status",
+                                     headers={"X-Bridge-Secret": str(cfg["bridge_secret"])})
+        with urllib.request.urlopen(req, timeout=5) as r:
+            st = json.loads(r.read().decode("utf-8", "replace"))
+        if st.get("ok"):
+            log_line(jid, f"Control API /api/status: OK (версия {st.get('version', '?')}, "
+                          f"hermes_ready={bool(st.get('hermes_ready'))}, outbox={st.get('outbox', 0)})\n")
+            return True
+    except Exception as e:
+        log_line(jid, "Control API /api/status недоступен: " +
+                  bot_scrub(str(e), [cfg.get("bridge_secret")]) + "\n")
+    return False
+
+
+def action_bot_install(jid):
+    err = bot_platform_error(STATE.get("info") or {}) or bot_assets_error()
+    if err:
+        raise RuntimeError(err)
+    assets = bot_assets()
+    log_line(jid, "Telegram-помощник: установка на роутер (Flint 2, aarch64)...\n")
+    out = ""
+    c = None
+    try:
+        c, s = bot_sftp_connect(jid)
+        _, so, se = c.exec_command("mkdir -p /opt/station-bot /opt/station-bot/data")
+        so.read(); se.read()
+        s.put(str(assets["binary"]), "/opt/station-bot/.station-bot.new")
+        s.put(str(assets["knowledge"]), "/opt/station-bot/.knowledge.json.new")
+        s.put(str(assets["init"]), "/tmp/station-bot.init.new")
+        s.close()
+        log_line(jid, "  station-bot -> /opt/station-bot/station-bot\n"
+                      "  knowledge.json -> /opt/station-bot/knowledge.json\n"
+                      "  init.d/station-bot -> /etc/init.d/station-bot\n")
+        cmd = (
+            "set -e; "
+            "chmod 755 /opt/station-bot/.station-bot.new /tmp/station-bot.init.new; "
+            "chmod 644 /opt/station-bot/.knowledge.json.new; "
+            "mv -f /opt/station-bot/.station-bot.new /opt/station-bot/station-bot; "
+            "mv -f /opt/station-bot/.knowledge.json.new /opt/station-bot/knowledge.json; "
+            "mv -f /tmp/station-bot.init.new /etc/init.d/station-bot; "
+            "chmod 755 /opt/station-bot/station-bot /etc/init.d/station-bot; "
+            "mkdir -p /opt/station-bot/data; "
+            "if [ -f /opt/station-bot/config.json ]; then chmod 600 /opt/station-bot/config.json; fi; "
+            "touch /etc/sysupgrade.conf; "
+            "for p in /opt/station-bot /etc/init.d/station-bot; do grep -qxF \"$p\" /etc/sysupgrade.conf || echo \"$p\" >> /etc/sysupgrade.conf; done; "
+            "if [ -f /opt/station-bot/config.json ]; then /etc/init.d/station-bot enable; /etc/init.d/station-bot restart; echo BOT_STARTED; "
+            "else echo BOT_NO_CONFIG; fi"
+        )
+        rc, out = ssh_run(cmd, timeout=120)
+        if out.strip():
+            log_line(jid, out.strip() + "\n")
+        log_line(jid, f"[код возврата {rc}]\n")
+        if rc != 0:
+            return rc
+    finally:
+        if c:
+            c.close()
+    time.sleep(2)
+    refresh_state()
+    if "BOT_NO_CONFIG" in out:
+        log_line(jid, "Файлы установлены и прописаны в /etc/sysupgrade.conf. Конфига ещё нет — "
+                      "задайте настройки ниже и нажмите «Сохранить настройки и запустить».\n")
+        return 0
+    if not bot_check_remote(jid):
+        return 1
+    log_line(jid, "Установка/обновление завершено; существующий config.json сохранён без изменений.\n")
+    return 0
+
+
+def action_bot_check(jid):
+    log_line(jid, "Проверка Telegram-помощника...\n")
+    rc, out = ssh_run("if [ -f /opt/station-bot/config.json ]; then echo CONFIG_OK; else echo CONFIG_MISSING; fi; "
+                      "if pidof station-bot >/dev/null 2>&1; then echo RUNNING; else echo STOPPED; fi")
+    if "CONFIG_MISSING" in out:
+        log_line(jid, "Конфиг /opt/station-bot/config.json не найден — сначала сохраните настройки.\n")
+        return 1
+    log_line(jid, "Сервис " + ("запущен. " if "RUNNING" in out else "остановлен. ") + "\n")
+    return 0 if bot_check_remote(jid) else 1
+
+
+def install_pc_bridge(jid, cfg):
+    assets = bot_assets()
+    d, startup = bot_pc_paths()
+    d.mkdir(parents=True, exist_ok=True)
+    startup.parent.mkdir(parents=True, exist_ok=True)
+    if os.name == "nt":
+        try:
+            subprocess.run(["taskkill", "/IM", "station-router-bridge.exe", "/F"], capture_output=True, timeout=10)
+            time.sleep(0.4)
+        except Exception:
+            pass
+    pc_cfg = bot_pc_config(bot_pc_existing_config(), cfg)
+    dst_exe = d / "station-router-bridge.exe"
+    shutil.copy2(assets["bridge"], dst_exe)
+    cfg_path = d / "bridge_config.json"
+    tmp = d / "bridge_config.json.tmp"
+    tmp.write_text(json.dumps(pc_cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, cfg_path)
+    try:
+        startup.write_text(bot_vbs_text(dst_exe, cfg_path), encoding="mbcs", newline="\r\n")
+    except Exception:
+        startup.write_text(bot_vbs_text(dst_exe, cfg_path), encoding="utf-8", newline="\r\n")
+    log_line(jid, f"ПК: мост установлен в {d}; bridge_config.json обновлён; Startup VBS: {startup}\n")
+    if os.name != "nt":
+        return True
+    try:
+        subprocess.Popen([str(dst_exe), "--config", str(cfg_path)], cwd=str(d),
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         creationflags=0x08000000, close_fds=True)
+        log_line(jid, "ПК: мост перезапущен (lease и очередь черновиков).\n")
+        return True
+    except Exception as e:
+        log_line(jid, "ПК: не удалось запустить мост: " + bot_scrub(str(e), [cfg.get("bridge_secret")]) + "\n")
+        return False
+
+
+def action_bot_config(jid, p):
+    err = bot_platform_error(STATE.get("info") or {}) or bot_assets_error()
+    if err:
+        raise RuntimeError(err)
+    assets = bot_assets()
+    log_line(jid, "Telegram-помощник: сохранение настроек (секреты не выводятся)...\n")
+    existing = {}
+    cfg = None
+    c = None
+    try:
+        c, s = bot_sftp_connect(jid)
+        try:
+            s.stat("/opt/station-bot/config.json")
+            present = True
+        except IOError:
+            present = False
+        if present:
+            try:
+                with s.open("/opt/station-bot/config.json", "rb") as f:
+                    existing = json.loads(f.read().decode("utf-8"))
+                if not isinstance(existing, dict):
+                    raise ValueError
+            except Exception:
+                raise RuntimeError("существующий config.json повреждён — не перезаписываю; исправьте его вручную")
+        cfg = build_bot_config(existing, p)
+        data = json.dumps(cfg, ensure_ascii=False, indent=2).encode("utf-8")
+        with s.open("/opt/station-bot/.config.json.new", "wb") as f:
+            f.write(data)
+        with s.open("/opt/station-bot/.knowledge.json.new", "wb") as f:
+            f.write(assets["knowledge"].read_bytes())
+        s.close()
+        cmd = (
+            "set -e; chmod 600 /opt/station-bot/.config.json.new; "
+            "mv -f /opt/station-bot/.config.json.new /opt/station-bot/config.json; "
+            "chmod 600 /opt/station-bot/config.json; "
+            "chmod 644 /opt/station-bot/.knowledge.json.new; "
+            "mv -f /opt/station-bot/.knowledge.json.new /opt/station-bot/knowledge.json; "
+            "/etc/init.d/station-bot enable; /etc/init.d/station-bot restart; echo BOT_STARTED"
+        )
+        rc, out = ssh_run(cmd, timeout=120)
+        if out.strip():
+            log_line(jid, out.strip() + "\n")
+        log_line(jid, f"[код возврата {rc}]\n")
+        if rc != 0:
+            return rc
+    finally:
+        if c:
+            c.close()
+    time.sleep(2)
+    refresh_state()
+    secrets_values = [cfg.get("telegram_bot_token"), cfg.get("deepseek_api_key"), cfg.get("bridge_secret")]
+    check_ok = bot_check_remote(jid, secrets_values)
+    ctrl_ok = bot_verify_control(jid, cfg)
+    pc_ok = False
+    try:
+        pc_ok = install_pc_bridge(jid, cfg)
+    except Exception as e:
+        log_line(jid, "ПК: ошибка установки моста: " + bot_scrub(str(e), secrets_values) + "\n")
+    log_line(jid, "Настройки сохранены; существующий конфиг дополнен без потери секретов.\n")
+    return 0 if ((check_ok or ctrl_ok) and pc_ok) else 1
+
+
+def remove_pc_bridge_files(stop_process=True):
+    d, startup = bot_pc_paths()
+    removed = []
+    if stop_process and os.name == "nt":
+        try:
+            subprocess.run(["taskkill", "/IM", "station-router-bridge.exe", "/F"], capture_output=True, timeout=10)
+            time.sleep(0.4)
+        except Exception:
+            pass
+    if startup.is_file():
+        startup.unlink()
+        removed.append(str(startup))
+    if d.is_dir():
+        shutil.rmtree(d, ignore_errors=True)
+        removed.append(str(d))
+    return removed
+
+
+def bot_remove_cmd():
+    return (
+        "rc=0; "
+        "if [ -x /etc/init.d/station-bot ]; then /etc/init.d/station-bot stop >/dev/null 2>&1; /etc/init.d/station-bot disable >/dev/null 2>&1; fi; "
+        "sleep 1; "
+        "for pid in $(pidof station-bot 2>/dev/null); do kill \"$pid\" 2>/dev/null || true; done; sleep 1; "
+        "for p in /opt/station-bot /etc/init.d/station-bot; do "
+        "if [ -f /etc/sysupgrade.conf ]; then grep -vxF \"$p\" /etc/sysupgrade.conf > /tmp/sysupgrade.conf.tmp || true; mv /tmp/sysupgrade.conf.tmp /etc/sysupgrade.conf; fi; "
+        "done; "
+        "rm -rf /opt/station-bot; rm -f /etc/init.d/station-bot; "
+        "if [ -e /opt/station-bot ] || [ -e /etc/init.d/station-bot ]; then echo REMOVE_FAILED; exit 1; fi; "
+        "echo REMOVED_BOT"
+    )
+
+
+def action_bot_remove(jid, remove_pc=False):
+    log_line(jid, "Telegram-помощник: удаление с роутера...\n")
+    rc, out = ssh_run(bot_remove_cmd(), timeout=60)
+    if out.strip():
+        log_line(jid, out.strip() + "\n")
+    log_line(jid, f"[код возврата {rc}]\n")
+    if rc != 0:
+        return rc
+    if remove_pc:
+        removed = remove_pc_bridge_files()
+        log_line(jid, "ПК: удалены " + (", ".join(removed) if removed else "файлы моста не найдены") + ".\n")
+    else:
+        log_line(jid, "ПК: мост и Startup VBS оставлены по выбору пользователя.\n")
+    time.sleep(1)
+    refresh_state()
+    log_line(jid, "Telegram-помощник удалён; остальные приложения роутера не затронуты.\n")
+    return 0
+
+
+def restore_bot_after_flash(jid):
+    cmd = ("if [ -x /opt/station-bot/station-bot ] && [ -f /opt/station-bot/config.json ] && [ -x /etc/init.d/station-bot ]; then "
+           "/etc/init.d/station-bot enable; /etc/init.d/station-bot start; echo BOT_RESTARTED; fi")
+    rc, out = ssh_run(cmd, timeout=120)
+    if "BOT_RESTARTED" in out:
+        log_line(jid, "Telegram-помощник: сервис включён и запущен после прошивки.\n")
+    return True
+
+
 def parse_iso_ip(value):
     if not re.fullmatch(r"\d{1,3}(\.\d{1,3}){3}", value or ""):
         raise RuntimeError("некорректный IP-адрес")
@@ -1393,6 +1864,15 @@ def dispatch(action, p):
             raise RuntimeError("пароль Wi-Fi должен быть не короче 8 символов")
         cmd = "sh /root/scripts/setup-wifi.sh " + cmd_quote([ssid2, pass2, ssid5, pass5])
         return job_cmd("Настройка Wi-Fi", cmd, timeout=120, disconnect_ok=True)
+    if action == "bot_install":
+        return start_job("Telegram-помощник: установка", action_bot_install)
+    if action == "bot_check":
+        return start_job("Telegram-помощник: проверка", action_bot_check)
+    if action == "bot_config":
+        return start_job("Telegram-помощник: настройка", lambda jid: action_bot_config(jid, p))
+    if action == "bot_remove":
+        remove_pc = p.get("remove_pc") in (True, 1, "1", "true", "True", "on")
+        return start_job("Telegram-помощник: удаление", lambda jid: action_bot_remove(jid, remove_pc))
     if action == "install":
         s = str(p.get("set") or "")
         if s not in ("awg", "torrents", "dlna", "samba", "sftp", "vnstat", "tailscale", "adguard", "web", "all"):
@@ -1463,6 +1943,7 @@ def state_dict():
             "vpn_clients": [{"id": v["id"], "name": v["name"], "short": v["short"], "desc": v["desc"],
                              "packages": v["packages"], "flag": v["flag"], "manual": v["manual"]} for v in VPN_CLIENTS],
             "repo": STATE["repo"], "firmware": FIRMWARE_CACHE, "job": j,
+            "bot_pc": bot_pc_status(), "bot_assets": not bot_assets_error(),
         }
 
 

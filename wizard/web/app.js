@@ -343,6 +343,20 @@
         b.disabled = busy || !ok;
         return;
       }
+      if (b.dataset.action === "bot_install") {
+        b.disabled = busy || !state?.connected;
+        return;
+      }
+      if (b.dataset.action === "bot_check" || b.dataset.action === "bot_config") {
+        b.disabled = busy || !state?.connected || !(state?.installed && state.installed.bot);
+        return;
+      }
+      if (b.dataset.action === "bot_remove") {
+        const ok = !!(state?.connected && state?.installed && state.installed.bot);
+        b.hidden = !ok;
+        b.disabled = busy || !ok;
+        return;
+      }
       if (b.dataset.action === "flash") {
         b.disabled = busy || !$("#flash-confirm").checked || !state?.connected || !state?.vpn_client ||
           !(state?.info?.tmpfw || state?.firmware?.length);
@@ -422,6 +436,21 @@
     renderFacts();
     renderProfiles();
     renderFirmware();
+    const bp = $("#bot-pill");
+    if (bp) {
+      if (!s.connected) { bp.textContent = "—"; bp.className = "pill"; }
+      else if (!(s.installed && s.installed.bot)) { bp.textContent = "не установлен"; bp.className = "pill"; }
+      else if (!(s.installed && s.installed.bot_config)) { bp.textContent = "не настроен"; bp.className = "pill warn"; }
+      else if (s.running && s.running.bot) { bp.textContent = "работает"; bp.className = "pill ok"; }
+      else { bp.textContent = "остановлен"; bp.className = "pill warn"; }
+    }
+    const bpc = $("#bot-pc-status");
+    if (bpc) {
+      const p = s.bot_pc || {};
+      bpc.textContent = s.connected
+        ? "PC-мост: " + (p.installed ? "установлен" : "не установлен") + " · автозапуск: " + (p.startup ? "есть" : "нет")
+        : "";
+    }
     renderJob();
     updateDisabled();
   }
@@ -481,6 +510,14 @@
       confirm: $("#flash-confirm").checked,
       firmware: (state?.info?.tmpfw ? state.info.tmpfw.split("/").pop() : (state?.firmware?.[0]?.name || "")),
     };
+    if (action === "bot_config") return {
+      telegram_bot_token: $("#bot-token").value.trim(),
+      deepseek_api_key: $("#bot-key").value.trim(),
+      allowed_chats: $("#bot-chats").value.trim(),
+      model: $("#bot-model").value.trim(),
+      control_port: $("#bot-port").value.trim(),
+      bridge_secret: $("#bot-secret").value.trim(),
+    };
     return {};
   }
 
@@ -503,6 +540,7 @@
     const btn = ev.target.closest("button[data-action]");
     if (!btn || btn.disabled) return;
     const action = btn.dataset.action;
+    let botRemovePc = false;
     try {
       if (action === "disconnect") {
         const data = await api("/api/disconnect", {});
@@ -539,6 +577,15 @@
         const cur = (state?.vpn_clients || []).find((v) => v.id === state?.vpn_client);
         if (!confirm(`Удалить пакеты VPN «${cur ? cur.name : state?.vpn_client}»? Конфиги и профили останутся на диске, но туннель перестанет работать.`)) return;
       }
+      if (action === "bot_install" && state?.installed?.bot &&
+          !confirm("Обновить файлы Telegram-помощника? Сервис будет перезапущен, существующий config.json сохранится.")) return;
+      if (action === "bot_config") {
+        if (!confirm("Сохранить настройки и перезапустить Telegram-помощника? Токены не показываются; пустые поля останутся прежними. PC-мост будет обновлён и перезапущен.")) return;
+      }
+      if (action === "bot_remove") {
+        if (!confirm("Удалить Telegram-помощника с роутера? Будут удалены /opt/station-bot, /etc/init.d/station-bot и их строки в sysupgrade.conf; остальные приложения не тронуты.")) return;
+        botRemovePc = confirm("Удалить также PC-мост и Startup VBS на этом ПК? ОК — удалить, Отмена — оставить.");
+      }
       if (action === "apps_batch") {
         const op = btn.dataset.op;
         const sel = [...selectedApps].map((id) => APPS.find((a) => a.id === id)).filter(Boolean);
@@ -549,7 +596,12 @@
         if (op === "off" && !confirm(`Отключить выбранные приложения (${sel.length}): ${names}? Пакеты останутся, автозапуск будет снят.`)) return;
         if (op === "update" && !confirm(`Обновить пакеты выбранных приложений (${sel.length})?`)) return;
       }
-      await postAction(action, collectParams(btn), btn);
+      const params = collectParams(btn);
+      if (action === "bot_remove") params.remove_pc = botRemovePc;
+      await postAction(action, params, btn);
+      if (action === "bot_config") {
+        ["#bot-token", "#bot-key", "#bot-secret"].forEach((sel) => { const el = $(sel); if (el) el.value = ""; });
+      }
       setStatus("Операция запущена: " + (btn.textContent || action).trim());
     } catch (e) {
       setStatus(e.message, "error");
