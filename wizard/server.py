@@ -37,6 +37,7 @@ STATE = {
     "info": {}, "installed": {}, "running": {}, "profiles": [], "active_profile": "",
     "pre_flash_apps": [],
     "vpn_client": "", "vpn_check": {}, "post_flash_pending": False,
+    "owner_mode": False,
     "repo": str(REPO), "firmware": [],
 }
 FIRMWARE_CACHE = []
@@ -100,6 +101,7 @@ VPN_CLIENTS = [
 ]
 VPN_BY_ID = {v["id"]: v for v in VPN_CLIENTS}
 CONFIG_PATH = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "OpenWrtWizard" / "config.json"
+OWNER_HASH = "216020990a9555d2572170fef5ad5fdc66520619125b69940d63c057142f0400"
 
 BOT_DIR = "station-bot"
 BOT_REMOTE = "/opt/station-bot"
@@ -180,9 +182,10 @@ def load_saved():
         return (d.get("host") or "192.168.0.1", d.get("user") or "root",
                 unprotect_password(d.get("secret") or ""), d.get("vpn_client") or "",
                 bool(d.get("post_flash_pending")),
-                [str(x) for x in (d.get("pre_flash_apps") or [])])
+                [str(x) for x in (d.get("pre_flash_apps") or [])],
+                bool(d.get("owner_mode")))
     except Exception:
-        return "192.168.0.1", "root", "", "", False, []
+        return "192.168.0.1", "root", "", "", False, [], False
 
 
 def save_saved():
@@ -192,7 +195,8 @@ def save_saved():
              "secret": protect_password(STATE["password"] or ""),
              "vpn_client": STATE.get("vpn_client") or "",
              "post_flash_pending": bool(STATE.get("post_flash_pending")),
-             "pre_flash_apps": list(STATE.get("pre_flash_apps") or [])}
+             "pre_flash_apps": list(STATE.get("pre_flash_apps") or []),
+             "owner_mode": bool(STATE.get("owner_mode"))}
         CONFIG_PATH.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
     except Exception as e:
         print("Не удалось сохранить параметры подключения:", e, file=sys.stderr)
@@ -840,12 +844,15 @@ APP_CTRL = {
             "stop": "rc=0; for s in nginx php8-fpm mysqld; do if [ -x /etc/init.d/$s ]; then /etc/init.d/$s stop && /etc/init.d/$s disable || rc=1; fi; done; exit $rc"},
 }
 
+APP_CTRL["bot"] = {"title": "Telegram-помощник (бот)",
+                   "start": "/etc/init.d/station-bot enable; /etc/init.d/station-bot start",
+                   "stop": "/etc/init.d/station-bot stop; /etc/init.d/station-bot disable"}
 APP_SETS = {
     "sftp": "sftp", "transmission": "torrents", "minidlna": "dlna", "samba": "samba",
     "vnstat": "vnstat", "tailscale": "tailscale", "web": "web", "adguard": "adguard",
 }
 APP_RESTORE_ORDER = ["sftp", "transmission", "minidlna", "samba", "vnstat", "tailscale", "web", "adguard"]
-BATCH_APPS = ["awg", "transmission", "minidlna", "samba", "sftp", "vnstat", "tailscale", "adguard", "web"]
+BATCH_APPS = ["awg", "transmission", "minidlna", "samba", "sftp", "vnstat", "tailscale", "adguard", "web", "bot"]
 BATCH_TITLES = {"install": "установка", "on": "включение", "off": "отключение",
                 "remove": "удаление", "check": "проверка обновлений", "update": "обновление"}
 
@@ -992,6 +999,8 @@ def action_toggle(jid, spec, on):
 
 
 def app_title(app):
+    if app == "bot":
+        return "Telegram-помощник (бот)"
     return (APP_REMOVE.get(app) or {}).get("title") or app
 
 
@@ -1006,6 +1015,11 @@ def action_apps_batch(jid, op, apps):
         for app in apps:
             if STATE.get("installed", {}).get(app):
                 log_line(jid, f"\n{app_title(app)}: уже установлено — пропуск.\n")
+                continue
+            if app == "bot":
+                log_line(jid, f"\n== Установка: {app_title(app)} ==\n")
+                if action_bot_install(jid) != 0:
+                    failed.append(app)
                 continue
             s = "awg" if app == "awg" else APP_SETS.get(app)
             if not s:
@@ -1051,6 +1065,10 @@ def action_apps_batch(jid, op, apps):
                 failed.append(app)
     elif op == "remove":
         for app in apps:
+            if app == "bot":
+                if action_bot_remove(jid, False) != 0:
+                    failed.append(app)
+                continue
             spec = APP_REMOVE.get(app)
             if not spec:
                 log_line(jid, f"\n{app_title(app)}: удаление не поддерживается.\n")
@@ -1086,6 +1104,10 @@ def action_apps_batch(jid, op, apps):
                 failed.extend(installed_apps)
             for app in installed_apps:
                 title = app_title(app)
+                if app == "bot":
+                    if action_bot_check(jid) != 0:
+                        failed.append(app)
+                    continue
                 if app == "awg":
                     log_line(jid, f"\n{title}: обновляется вместе с прошивкой (шаг 4), не из фида пакетов.\n")
                     continue
@@ -1099,9 +1121,16 @@ def action_apps_batch(jid, op, apps):
                     log_line(jid, f"\n{title}: новых версий нет.\n")
     elif op == "update":
         pkgs = []
+        bot_handled = False
         for app in apps:
             if not STATE.get("installed", {}).get(app):
                 log_line(jid, f"\n{app_title(app)}: не установлено — пропуск.\n")
+                continue
+            if app == "bot":
+                log_line(jid, f"\n== Обновление: {app_title(app)} ==\n")
+                if action_bot_install(jid) != 0:
+                    failed.append(app)
+                bot_handled = True
                 continue
             if app == "awg":
                 log_line(jid, f"\n{app_title(app)}: обновляется вместе с прошивкой (шаг 4).\n")
@@ -1110,7 +1139,8 @@ def action_apps_batch(jid, op, apps):
                 if p not in pkgs:
                     pkgs.append(p)
         if not pkgs:
-            log_line(jid, "\nНечего обновлять.\n")
+            if not bot_handled:
+                log_line(jid, "\nНечего обновлять.\n")
         else:
             cmd = "for p in " + " ".join(shlex.quote(p) for p in pkgs) + "; do apk info -e \"$p\" >/dev/null 2>&1 && echo \"$p\"; done"
             _, out = ssh_run(cmd, timeout=30)
@@ -1777,6 +1807,14 @@ def parse_iso_ip(value):
 
 
 def dispatch(action, p):
+    if not STATE.get("owner_mode"):
+        owner_only = action.startswith("bot_")
+        if action == "app_toggle" and str(p.get("app") or "") == "bot":
+            owner_only = True
+        if action == "apps_batch" and isinstance(p.get("apps"), list) and any(str(a) == "bot" for a in p["apps"]):
+            owner_only = True
+        if owner_only:
+            raise RuntimeError("действие недоступно")
     if action == "apps_batch":
         op = str(p.get("op") or "")
         if op not in BATCH_TITLES:
@@ -1933,7 +1971,7 @@ def state_dict():
         j = dict(JOB)
         if len(j["output"]) > 30000:
             j["output"] = j["output"][-30000:]
-        return {
+        d = {
             "connected": STATE["connected"], "host": STATE["host"], "user": STATE["user"],
             "saved_password": STATE["saved_password"],
             "info": STATE["info"], "installed": STATE["installed"], "running": STATE["running"],
@@ -1943,8 +1981,13 @@ def state_dict():
             "vpn_clients": [{"id": v["id"], "name": v["name"], "short": v["short"], "desc": v["desc"],
                              "packages": v["packages"], "flag": v["flag"], "manual": v["manual"]} for v in VPN_CLIENTS],
             "repo": STATE["repo"], "firmware": FIRMWARE_CACHE, "job": j,
-            "bot_pc": bot_pc_status(), "bot_assets": not bot_assets_error(),
+            "owner_mode": bool(STATE.get("owner_mode")),
+            "bot_pc": {}, "bot_assets": False,
         }
+        if STATE.get("owner_mode"):
+            d["bot_pc"] = bot_pc_status()
+            d["bot_assets"] = not bot_assets_error()
+        return d
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -2039,6 +2082,17 @@ class Handler(BaseHTTPRequestHandler):
                         STATE["vpn_check"] = {}
                 save_saved()
                 return self.send_json({"ok": True, "state": state_dict()})
+            if path == "/api/owner_mode":
+                want = bool(body.get("enabled", True))
+                if want:
+                    code = str(body.get("code") or "")
+                    digest = hashlib.sha256(code.encode("utf-8")).hexdigest()
+                    if not secrets.compare_digest(digest, OWNER_HASH):
+                        raise RuntimeError("код владельца неверный")
+                with LOCK:
+                    STATE["owner_mode"] = want
+                save_saved()
+                return self.send_json({"ok": True, "state": state_dict()})
             if path == "/api/action":
                 if not STATE["connected"]:
                     raise RuntimeError("сначала подключитесь к роутеру")
@@ -2060,10 +2114,11 @@ def main():
         FIRMWARE_CACHE.extend(local_firmware())
     except Exception as e:
         print(f"ВНИМАНИЕ: не удалось прочитать firmware/: {e}", file=sys.stderr)
-    host, user, saved_pw, saved_vpn, saved_pending, saved_apps = load_saved()
+    host, user, saved_pw, saved_vpn, saved_pending, saved_apps, saved_owner = load_saved()
     STATE["host"], STATE["user"] = host, user
     STATE["post_flash_pending"] = saved_pending
     STATE["pre_flash_apps"] = [a for a in saved_apps if a in APP_SETS]
+    STATE["owner_mode"] = saved_owner
     if saved_vpn in VPN_BY_ID:
         STATE["vpn_client"] = saved_vpn
     if saved_pw:

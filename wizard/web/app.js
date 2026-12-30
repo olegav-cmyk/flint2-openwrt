@@ -96,6 +96,13 @@
       ],
       manual: ["База web и пользователь создаются интерактивно в SSH: <code>sh /root/scripts/webstack-setup.sh db</code>. Наружу 8080 и 3306 не пробрасывать."],
     },
+    {
+      id: "bot", flag: "bot", title: "Telegram-помощник (бот)", ownerOnly: true,
+      desc: "Лёгкий Rust-помощник для Flint 2 (aarch64): устанавливается, включается, отключается и удаляется как приложение; настройки и PC-мост — кнопкой «Настроить».",
+      buttons: [
+        { label: "Настроить", action: "bot_settings", params: {} },
+      ],
+    },
   ];
 
   function esc(s) {
@@ -122,7 +129,7 @@
     root.innerHTML = `
       <div class="app-list-head" aria-hidden="true"><span></span><span>Приложение / особенные действия</span><span>Статус</span></div>` +
       APPS.map((app) => `
-      <article class="app" data-app="${app.id}">
+      <article class="app" data-app="${app.id}"${app.ownerOnly ? " hidden" : ""}>
         <label class="app-check"><input type="checkbox" data-app-check="${app.id}" aria-label="Выбрать ${esc(app.title)}"></label>
         <div class="app-body">
           <div class="app-head">
@@ -276,14 +283,19 @@
     if (lastJob && j.id !== lastJob) { lastJob = j.id; }
   }
 
+  function visibleApps() {
+    return APPS.filter((a) => (!a.ownerOnly || !!(state && state.owner_mode)) &&
+      (a.id !== "awg" || (state && state.vpn_client === "awg")));
+  }
+
   function updateDisabled() {
     const busy = !!(state && state.job && state.job.running);
     document.body.classList.toggle("busy", busy);
     const allBox = $("#apps-all");
-    const visibleApps = APPS.filter((a) => a.id !== "awg" || (state && state.vpn_client === "awg"));
+    const visApps = visibleApps();
     if (allBox) {
-      allBox.checked = visibleApps.length > 0 && visibleApps.every((a) => selectedApps.has(a.id));
-      allBox.disabled = busy || !state?.connected || !visibleApps.length;
+      allBox.checked = visApps.length > 0 && visApps.every((a) => selectedApps.has(a.id));
+      allBox.disabled = busy || !state?.connected || !visApps.length;
     }
     $$("button[data-action]").forEach((b) => {
       if (b.dataset.action === "disconnect") return;
@@ -341,6 +353,10 @@
         const ok = !!(cur && cur.flag && state?.connected && state?.installed && state.installed[cur.flag]);
         b.hidden = !ok;
         b.disabled = busy || !ok;
+        return;
+      }
+      if (b.dataset.action === "bot_settings") {
+        b.disabled = busy || !(state && state.owner_mode);
         return;
       }
       if (b.dataset.action === "bot_install") {
@@ -401,6 +417,16 @@
     }
     const awgCard = document.querySelector('.app[data-app="awg"]');
     if (awgCard) awgCard.hidden = s.vpn_client !== "awg";
+    const owner = !!s.owner_mode;
+    const botCard = document.querySelector('.app[data-app="bot"]');
+    if (botCard) botCard.hidden = !owner;
+    const botSettings = $("#bot-settings-card");
+    if (botSettings) botSettings.hidden = !owner;
+    if (!owner) {
+      selectedApps.delete("bot");
+      const botCb = $('[data-app-check="bot"]');
+      if (botCb) botCb.checked = false;
+    }
     if (s.vpn_client !== "awg") {
       selectedApps.delete("awg");
       const cb = $('[data-app-check="awg"]');
@@ -436,18 +462,10 @@
     renderFacts();
     renderProfiles();
     renderFirmware();
-    const bp = $("#bot-pill");
-    if (bp) {
-      if (!s.connected) { bp.textContent = "—"; bp.className = "pill"; }
-      else if (!(s.installed && s.installed.bot)) { bp.textContent = "не установлен"; bp.className = "pill"; }
-      else if (!(s.installed && s.installed.bot_config)) { bp.textContent = "не настроен"; bp.className = "pill warn"; }
-      else if (s.running && s.running.bot) { bp.textContent = "работает"; bp.className = "pill ok"; }
-      else { bp.textContent = "остановлен"; bp.className = "pill warn"; }
-    }
     const bpc = $("#bot-pc-status");
     if (bpc) {
       const p = s.bot_pc || {};
-      bpc.textContent = s.connected
+      bpc.textContent = s.connected && owner
         ? "PC-мост: " + (p.installed ? "установлен" : "не установлен") + " · автозапуск: " + (p.startup ? "есть" : "нет")
         : "";
     }
@@ -540,6 +558,16 @@
     const btn = ev.target.closest("button[data-action]");
     if (!btn || btn.disabled) return;
     const action = btn.dataset.action;
+    if (action === "bot_settings") {
+      const card = $("#bot-settings-card");
+      if (card) {
+        card.hidden = false;
+        card.scrollIntoView({ behavior: "smooth", block: "start" });
+        const chats = $("#bot-chats");
+        if (chats) chats.focus();
+      }
+      return;
+    }
     let botRemovePc = false;
     try {
       if (action === "disconnect") {
@@ -592,7 +620,11 @@
         const names = sel.map((a) => a.title).join(", ");
         if (op === "install" && selectedApps.has("awg") &&
             !confirm("Установить AmneziaWG? Пакеты берутся из /tmp (шаг 3).")) return;
-        if (op === "remove" && !confirm(`Удалить пакеты выбранных приложений (${sel.length}): ${names}? Настройки и данные останутся.`)) return;
+        if (op === "remove") {
+          let msg = `Удалить пакеты выбранных приложений (${sel.length}): ${names}? Настройки и данные останутся.`;
+          if (selectedApps.has("bot")) msg += " Telegram-помощник удаляется с роутера; PC-мост и Startup VBS — отдельно кнопкой в настройках помощника.";
+          if (!confirm(msg)) return;
+        }
         if (op === "off" && !confirm(`Отключить выбранные приложения (${sel.length}): ${names}? Пакеты останутся, автозапуск будет снят.`)) return;
         if (op === "update" && !confirm(`Обновить пакеты выбранных приложений (${sel.length})?`)) return;
       }
@@ -639,10 +671,35 @@
     updateDisabled();
   });
   $("#apps-all").addEventListener("change", (ev) => {
-    const apps = APPS.filter((a) => a.id !== "awg" || (state && state.vpn_client === "awg"));
+    const apps = visibleApps();
     if (ev.target.checked) apps.forEach((a) => selectedApps.add(a.id)); else selectedApps.clear();
     $$("[data-app-check]").forEach((cb) => { cb.checked = selectedApps.has(cb.dataset.appCheck); });
     updateDisabled();
+  });
+
+  document.addEventListener("keydown", async (ev) => {
+    if (!(ev.ctrlKey && ev.altKey && ev.shiftKey && (ev.code === "KeyT" || (ev.key || "").toLowerCase() === "t"))) return;
+    ev.preventDefault();
+    if (window.__ownerPromptOpen) return;
+    window.__ownerPromptOpen = true;
+    try {
+      if (state && state.owner_mode) {
+        if (!confirm("Скрыть режим владельца?")) return;
+        const data = await api("/api/owner_mode", { enabled: false });
+        render(data.state);
+        setStatus("Режим владельца скрыт");
+        return;
+      }
+      const code = prompt("Код владельца");
+      if (!code) return;
+      const data = await api("/api/owner_mode", { enabled: true, code });
+      render(data.state);
+      setStatus("Режим владельца включён");
+    } catch (e) {
+      setStatus(e.message, "error");
+    } finally {
+      window.__ownerPromptOpen = false;
+    }
   });
 
   buildApps();

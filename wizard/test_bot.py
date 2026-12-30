@@ -155,6 +155,20 @@ class BotScopeTests(unittest.TestCase):
             self.assertNotIn(foreign, cmd)
         self.assertNotIn("rm -rf /etc", cmd)
 
+    def test_owner_gate_and_hash(self):
+        import hashlib
+        self.assertEqual(hashlib.sha256(b"Flint2-Owner-7vK9").hexdigest(), srv.OWNER_HASH)
+        old = srv.STATE.get("owner_mode")
+        try:
+            srv.STATE["owner_mode"] = False
+            for action, params in (("bot_check", {}), ("bot_install", {}), ("bot_config", {}),
+                                   ("bot_remove", {}), ("app_toggle", {"app": "bot"}),
+                                   ("apps_batch", {"op": "install", "apps": ["bot"]})):
+                with self.assertRaises(RuntimeError):
+                    srv.dispatch(action, params)
+        finally:
+            srv.STATE["owner_mode"] = old
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

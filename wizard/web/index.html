@@ -41,9 +41,8 @@
     <a href="#step-flash">4. Прошивка</a>
     <a href="#step-network">5. Сеть и Wi-Fi</a>
     <a href="#step-apps">6. Приложения</a>
-    <a href="#step-bot">7. Telegram-помощник</a>
-    <a href="#step-servers" id="nav-servers">8. Серверы Amnezia</a>
-    <a href="#step-diag">9. Диагностика</a>
+    <a href="#step-servers" id="nav-servers">7. Серверы Amnezia</a>
+    <a href="#step-diag">8. Диагностика</a>
   </nav>
 
   <section class="step" id="step-connect">
@@ -169,6 +168,24 @@
       <button type="button" class="secondary" data-action="apps_batch" data-op="update">Обновить</button>
     </div>
     <div id="apps" class="app-list"></div>
+    <div class="subcard" id="bot-settings-card" hidden>
+      <h3>Настройки Telegram-помощника (бот)</h3>
+      <p class="muted small">Секреты не показываются в интерфейсе и не пишутся в журнал. Пустые поля при повторном сохранении оставляют прежние значения. Сохранение обновляет <code>knowledge.json</code>, перезапускает сервис на роутере, ставит/обновляет Rust PC-мост в <code>%LOCALAPPDATA%\OpenWrtWizard\station-bot</code> и Startup VBS. Установка, включение, отключение, проверка и обновление — флажком и общими кнопками над списком.</p>
+      <div class="form-grid" id="bot-form" autocomplete="off">
+        <label class="wide">telegram_bot_token<input id="bot-token" type="password" placeholder="пусто — сохранить текущий" autocomplete="new-password"></label>
+        <label class="wide">deepseek_api_key<input id="bot-key" type="password" placeholder="пусто — сохранить текущий" autocomplete="new-password"></label>
+        <label>allowed_chats (ID через запятую)<input id="bot-chats" placeholder="например, -5369800492" spellcheck="false"></label>
+        <label>model<input id="bot-model" placeholder="пусто — оставить текущую" spellcheck="false"></label>
+        <label>control_port<input id="bot-port" placeholder="пусто — 18977" inputmode="numeric" spellcheck="false"></label>
+        <label>bridge_secret<input id="bot-secret" type="password" placeholder="пусто — сохранить или сгенерировать" autocomplete="new-password"></label>
+        <div class="wide actions">
+          <button type="button" class="primary" data-action="bot_config">Сохранить настройки и запустить</button>
+          <button type="button" class="danger" data-action="bot_remove">Удалить помощника…</button>
+        </div>
+      </div>
+      <p class="muted small" id="bot-pc-status"></p>
+      <p class="muted small">Удаление на роутере останавливает и отключает сервис, удаляет <code>/opt/station-bot</code>, <code>/etc/init.d/station-bot</code> и только их строки из <code>/etc/sysupgrade.conf</code>; остальные приложения не затрагиваются. На ПК мастер отдельно спросит, удалять ли мост и Startup VBS.</p>
+    </div>
     <div class="subcard">
       <h3>Маршрутизация и обслуживание</h3>
       <div class="actions">
@@ -181,40 +198,8 @@
     </div>
   </section>
 
-  <section class="step" id="step-bot">
-    <div class="step-heading"><span class="step-number">7</span><h2>Telegram-помощник (бот)</h2><span class="pill" id="bot-pill">не установлен</span></div>
-    <p class="step-lead">Лёгкий помощник на роутере Flint 2: отвечает на вопросы по документации и готовит черновики заявок, когда ПК выключен. Пока ПК с Hermes включён, PC-мост шлёт lease на control-порт роутера, и бот не опрашивает Telegram. Python на роутере не нужен — статический Rust-бинарник (~1,6 МБ), только Flint 2 (GL-MT6000, aarch64).</p>
-    <p class="notice"><b>Это тот же бот, что у Hermes на ПК</b> (@YandexMasterBot). Не запускайте второй экземпляр с этим токеном вручную: пока PC-мост присылает lease, роутерный бот ждёт; когда ПК выключен, через 20 с он перехватывает Telegram.</p>
-    <div class="subcard">
-      <h3>Установка на роутер</h3>
-      <p class="muted small">Копирует бинарник, <code>knowledge.json</code> и init-скрипт в <code>/opt/station-bot</code> и <code>/etc/init.d/station-bot</code>, прописывает оба пути в <code>/etc/sysupgrade.conf</code>, выставляет права 600 на <code>config.json</code>. Существующий конфиг не перезаписывается — секреты сохраняются.</p>
-      <div class="actions">
-        <button type="button" class="primary" data-action="bot_install">Установить / обновить на роутере</button>
-        <button type="button" class="secondary" data-action="bot_check">Проверить помощника</button>
-        <button type="button" class="danger" data-action="bot_remove">Удалить помощника</button>
-      </div>
-    </div>
-    <div class="subcard">
-      <h3>Настройки и PC-мост</h3>
-      <p class="muted small">Секреты не показываются в интерфейсе и не пишутся в журнал. Пустые поля при повторном сохранении оставляют прежние значения. Сохранение обновляет <code>knowledge.json</code>, перезапускает сервис на роутере, ставит/обновляет Rust PC-мост в <code>%LOCALAPPDATA%\OpenWrtWizard\station-bot</code> и Startup VBS для автозапуска.</p>
-      <div class="form-grid" id="bot-form" autocomplete="off">
-        <label class="wide">telegram_bot_token<input id="bot-token" type="password" placeholder="пусто — сохранить текущий" autocomplete="new-password"></label>
-        <label class="wide">deepseek_api_key<input id="bot-key" type="password" placeholder="пусто — сохранить текущий" autocomplete="new-password"></label>
-        <label>allowed_chats (ID через запятую)<input id="bot-chats" placeholder="например, -5369800492" spellcheck="false"></label>
-        <label>model<input id="bot-model" placeholder="пусто — оставить текущую" spellcheck="false"></label>
-        <label>control_port<input id="bot-port" placeholder="пусто — 18977" inputmode="numeric" spellcheck="false"></label>
-        <label>bridge_secret<input id="bot-secret" type="password" placeholder="пусто — сохранить или сгенерировать" autocomplete="new-password"></label>
-        <div class="wide actions">
-          <button type="button" class="primary" data-action="bot_config">Сохранить настройки и запустить</button>
-        </div>
-      </div>
-      <p class="muted small" id="bot-pc-status"></p>
-    </div>
-    <p class="muted small">Удаление на роутере останавливает и отключает сервис, удаляет <code>/opt/station-bot</code>, <code>/etc/init.d/station-bot</code> и только их строки из <code>/etc/sysupgrade.conf</code>; остальные приложения не затрагиваются. На ПК мастер отдельно спросит, удалять ли мост и Startup VBS.</p>
-  </section>
-
   <section class="step" id="step-servers">
-    <div class="step-heading"><span class="step-number">8</span><h2>Серверы Amnezia Premium</h2></div>
+    <div class="step-heading"><span class="step-number">7</span><h2>Серверы Amnezia Premium</h2></div>
     <p class="step-lead">Готовые профили лежат в <code>/etc/amz-servers/*.conf</code>. Переключение занимает около 25 секунд и проверяет хендшейк.</p>
     <div id="profiles" class="profiles"><span class="muted">Подключитесь, чтобы увидеть профили.</span></div>
     <div class="notice">
@@ -225,7 +210,7 @@
   </section>
 
   <section class="step" id="step-diag">
-    <div class="step-heading"><span class="step-number">9</span><h2>Диагностика</h2></div>
+    <div class="step-heading"><span class="step-number">8</span><h2>Диагностика</h2></div>
     <div class="actions">
       <button type="button" class="primary" data-action="script" data-name="status.sh" data-arg="">Полная проверка (status.sh)</button>
       <button type="button" class="secondary" data-action="script" data-name="awg-mgr.sh" data-arg="check">Проверить туннель AWG</button>

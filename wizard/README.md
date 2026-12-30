@@ -88,57 +88,49 @@ python -m PyInstaller --noconfirm --onefile --console --name OpenWrtWizard ^
    статусами «установлено/включено»; общие кнопки «Установить», «Включить»,
    «Отключить», «Удалить», «Проверить (новые версии)», «Обновить» и «Все»
    работают по отмеченным строкам. Ручные шаги (монтирование USB, мастер
-   AdGuard, ссылка Tailscale) — в раскрывающемся блоке строки.
-7. **Telegram-помощник (бот)** — экран установки/настройки/удаления лёгкого Rust-помощника
-   для Flint 2 (`aarch64`): копирует `station-bot`, `knowledge.json` и
-   `/etc/init.d/station-bot` в `/opt/station-bot`, сохраняет существующий `config.json`
-   (права 600), прописывает пути в `/etc/sysupgrade.conf`; настройки
-   `telegram_bot_token`, `deepseek_api_key`, `allowed_chats`, `model`, `control_port`,
-   `bridge_secret` (пустые поля сохраняют текущие значения); ставит Rust PC-мост и
-   Startup VBS, проверяет `--check` и control `/api/status`. Удаление чистит только
-   `/opt/station-bot`, `/etc/init.d/station-bot` и их строки в `sysupgrade.conf`;
-   на ПК мост и Startup VBS удаляются только после отдельного подтверждения.
-8. **Серверы Amnezia Premium** — профили `/etc/amz-servers/*.conf` и переключение
+   AdGuard, ссылка Tailscale) — в раскрывающемся блоке строки. В этом же списке
+   есть **скрытый пункт «Telegram-помощник (бот)»** — по умолчанию он не
+   отображается и виден только в режиме владельца (локальный флаг `owner_mode`
+   в `%LOCALAPPDATA%\OpenWrtWizard\config.json`; действия `bot_*` без него
+   заблокированы на сервере).
+7. **Серверы Amnezia Premium** — профили `/etc/amz-servers/*.conf` и переключение
    через `amz-switch.sh` (показывается при выборе AmneziaWG).
-9. **Диагностика** — `status.sh`, проверка AWG и DNS/AdGuard.
+8. **Диагностика** — `status.sh`, проверка AWG и DNS/AdGuard.
 
-## Telegram-помощник (бот)
+## Скрытая возможность: Telegram-помощник (бот)
 
-- Ассеты лежат в `station-bot/`: `station-bot` (статический Rust-бинарь aarch64/musl),
-  `knowledge.json`, `init.d/station-bot`, `station-router-bridge.exe` (Rust PC-мост).
-  Python на роутере не нужен; компонент ставится только на Flint 2 (проверка
-  `model` содержит `mt6000`, `arch` начинается с `aarch64`).
-- Установка: копирует файлы через SFTP на `/opt/station-bot/` и `/etc/init.d/station-bot`,
-  переименовывает через временные файлы (работающий сервис не ломается), сохраняет
-  существующий `config.json` без изменений, выставляет 600, дописывает в
-  `/etc/sysupgrade.conf` только `/opt/station-bot` и `/etc/init.d/station-bot`,
-  делает `enable` и `restart`, проверяет `station-bot --check`. Если конфига ещё нет,
-  файлы устанавливаются, но сервис не запускается до сохранения настроек.
-- Настройка: читает существующий `config.json` через SFTP и дополняет его; пустые
-  секреты (`telegram_bot_token`, `deepseek_api_key`, `bridge_secret`) сохраняются,
-  отсутствующий `bridge_secret` генерируется. Токены и секреты никогда не пишутся
-  в интерфейс/журнал и вырезаются из вывода проверок. После записи обновляет
-  `knowledge.json`, перезапускает сервис, проверяет `--check` и
-  `GET /api/status` с `X-Bridge-Secret`.
-- PC-мост: устанавливается в `%LOCALAPPDATA%\OpenWrtWizard\station-bot`
-  (`station-router-bridge.exe`, `bridge_config.json`), Startup VBS —
-  `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\StationRouterBridge.vbs`.
-  При наличии прежнего `bridge_config.json` (в целевом каталоге или по пути из
-  текущего Startup VBS) его несекретные поля и секрет сохраняются; перезапуск моста —
-  `taskkill` старого процесса → замена файлов → скрытый запуск нового. Мост шлёт lease
-  на `control_port` (по умолчанию 18977), чтобы бот не опрашивал Telegram при живом
-  Hermes; при выключенном ПК lease истекает через 20 с и роутер отвечает сам.
-- Удаление: `stop`/`disable`, удаление `/opt/station-bot`, `/etc/init.d/station-bot`
-  и только их строк в `/etc/sysupgrade.conf`; остальные приложения не трогаются.
-  На ПК после отдельного подтверждения удаляются Startup VBS и каталог моста.
-- После `sysupgrade -k` мастер в `finish_post_flash()` включает и запускает
-  `station-bot`, если сохранённые файлы и конфиг на месте.
-- API: `bot_install`, `bot_check`, `bot_config` (поля конфига), `bot_remove`
-  (`remove_pc: true/false`). `/api/state`: `installed.bot`, `installed.bot_config`,
-  `running.bot`, `bot_pc {installed,startup,dir}`, `bot_assets`.
-- Тесты без роутера и сети: `python wizard/test_bot.py` (платформа, разбор
-  `allowed_chats`, сохранение секретов/неизвестных полей, валидация, генерация
-  `bridge_config.json`/VBS, удаление только своих файлов, область удаления на роутере).
+- По умолчанию строка приложения и панель настроек скрыты; при включённом
+  `owner_mode` строка появляется в шаге 6 как обычное приложение: флажок,
+  статусы «установлено/включено», особенная кнопка «Настроить» и общие
+  пакетные кнопки (`apps_batch` поддерживает `bot`: установка, включение,
+  отключение, удаление, проверка, обновление). Панель настроек — под списком
+  приложений; «Удалить помощника…» спрашивает, удалять ли также PC-мост и
+  Startup VBS.
+- Ассеты лежат в `station-bot/`: `station-bot` (статический Rust-бинарь
+  aarch64/musl), `knowledge.json`, `init.d/station-bot`, `station-router-bridge.exe`.
+  Python на роутере не нужен; установка только на Flint 2 (`model` содержит
+  `mt6000`, `arch` начинается с `aarch64`).
+- Установка: SFTP-копирование через временные файлы в `/opt/station-bot/` и
+  `/etc/init.d/station-bot`, сохранение существующего `config.json` (600),
+  запись только `/opt/station-bot` и `/etc/init.d/station-bot` в
+  `/etc/sysupgrade.conf`, `enable/restart`, проверка `--check`. Если конфига
+  ещё нет, файлы ставятся, но сервис не запускается до сохранения настроек.
+- Настройка: дополняет существующий `config.json` (пустые
+  `telegram_bot_token`, `deepseek_api_key`, `bridge_secret` сохраняются;
+  отсутствующий `bridge_secret` генерируется; `allowed_chats` — числовые ID),
+  обновляет `knowledge.json`, перезапускает сервис, проверяет `--check` и
+  control `GET /api/status` с `X-Bridge-Secret`. Секреты не пишутся в UI/журнал.
+- PC-мост: `%LOCALAPPDATA%\OpenWrtWizard\station-bot` (`station-router-bridge.exe`,
+  `bridge_config.json`) + Startup VBS в `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup`;
+  прежний `bridge_config.json` (в целевом каталоге или по пути из Startup VBS)
+  сохраняется; перед заменой exe старый процесс останавливается (`taskkill`).
+- Удаление: `stop/disable`, `/opt/station-bot`, `/etc/init.d/station-bot` и только
+  их строки в `/etc/sysupgrade.conf`; после прошивки `restore_bot_after_flash()`
+  включает и запускает помощника, если файлы и конфиг на месте.
+- API: `bot_install`, `bot_check`, `bot_config`, `bot_remove` (`remove_pc`);
+  `POST /api/owner_mode {enabled, code}` — включение только по коду владельца
+  (SHA-256 в `server.py`), `/api/state` содержит `owner_mode`. Тесты:
+  `python wizard/test_bot.py` (11 проверок, без сети/роутера).
 
 ## Включение и отключение приложений и VPN
 
